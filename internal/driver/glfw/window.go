@@ -156,7 +156,7 @@ func (w *window) SetCloseIntercept(callback func()) {
 }
 
 func (w *window) calculatedScale() float32 {
-	return calculateScale(userScale(), fyne.CurrentDevice().SystemScaleForWindow(w), w.detectScale())
+	return calculateScale(userScale()*w.zoomFactor(), fyne.CurrentDevice().SystemScaleForWindow(w), w.detectScale())
 }
 
 func (w *window) detectTextureScale() float32 {
