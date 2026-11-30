@@ -88,6 +88,7 @@ type window struct {
 
 	master                          bool
 	fullScreen, fullScreenSecondary bool
+	zoom                            float32
 	centered, visible, onTop        bool
 
 	mousePosUpdateProcessed    bool

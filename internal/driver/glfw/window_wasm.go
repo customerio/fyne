@@ -743,3 +743,7 @@ func (w *wrapInner) updateVisibility() {
 func (w *window) scaleInput(in float64) float64 {
 	return in
 }
+
+func (*window) zoomFactor() float32 {
+	return 1
+}
