@@ -28,12 +28,9 @@ func drawShapedRun(r *render.Renderer, run shaping.Output, dst draw.Image, x, y 
 
 	pen := float32(x)
 	for _, g := range run.Glyphs {
-		if svg, ok := run.Face.GlyphData(g.GlyphID).(font.GlyphSVG); ok {
-			err := drawSVGGlyph(dst, svg.Source, r.FontSize*r.PixScale, float32(run.Face.Upem()),
+		if svg, ok := run.Face.GlyphDataSVG(g.GlyphID); ok {
+			drawSVGGlyph(r, svg.Source, run.Face, dst,
 				pen+fixed266ToFloat32(g.XOffset)*r.PixScale, float32(y)-fixed266ToFloat32(g.YOffset)*r.PixScale)
-			if err != nil {
-				fyne.LogError("SVG glyph draw error", err)
-			}
 		} else {
 			one := shaping.Output{Face: run.Face, Glyphs: []shaping.Glyph{g}}
 			r.DrawShapedRunAt(one, dst, int(pen), y)
@@ -42,19 +39,23 @@ func drawShapedRun(r *render.Renderer, run shaping.Output, dst draw.Image, x, y 
 	}
 }
 
+// isSVGGlyph asks for the SVG table alone: Face.GlyphData parses and allocates
+// the outline of a glyph that has none.
 func isSVGGlyph(face *font.Face, id font.GID) bool {
-	_, ok := face.GlyphData(id).(font.GlyphSVG)
+	_, ok := face.GlyphDataSVG(id)
 	return ok
 }
 
-// drawSVGGlyph draws an OpenType SVG glyph of an em pixels tall, its pen at x
-// on the baseline. The document's coordinates run down from there in font
-// units, unless a viewBox maps its own onto the em square.
-func drawSVGGlyph(dst draw.Image, source []byte, em, upem, x, baseline float32) error {
+// drawSVGGlyph draws an OpenType SVG glyph at r's size, its pen at x on the
+// baseline. The document's coordinates run down from there in font units,
+// unless a viewBox maps its own onto the em square.
+func drawSVGGlyph(r *render.Renderer, source []byte, face *font.Face, dst draw.Image, x, baseline float32) {
 	icon, err := oksvg.ReadIconStream(bytes.NewReader(source))
 	if err != nil {
-		return err
+		fyne.LogError("SVG glyph draw error", err)
+		return
 	}
+	em, upem := r.FontSize*r.PixScale, float32(face.Upem())
 
 	box := icon.ViewBox
 	if box.W <= 0 || box.H <= 0 {
@@ -81,5 +82,4 @@ func drawSVGGlyph(dst draw.Image, source []byte, em, upem, x, baseline float32) 
 
 	at := image.Pt(int(wholeX-originX), int(wholeY-originY))
 	draw.Draw(dst, img.Bounds().Add(at), img, image.Point{}, draw.Over)
-	return nil
 }

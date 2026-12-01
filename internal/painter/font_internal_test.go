@@ -42,11 +42,11 @@ func TestWalkStringSharedLineAscent(t *testing.T) {
 	// soloAscent shapes a single-face string in isolation, so its one (and only)
 	// run necessarily gets its own font's true ascent - this gives us a reference
 	// value to compare against, without hard-coding font metrics in the test.
-	soloAscent := func(s string) float32 {
+	soloAscent := func(face *font.Face, s string) float32 {
 		var y float32
 		found := false
 		adv := float32(0)
-		walkString(faces, s, float32ToFixed266(24), fyne.TextStyle{}, &adv, 1, func(_ shaping.Output, _, ry float32) {
+		walkString(fixedFontMap{face: face}, s, float32ToFixed266(24), fyne.TextStyle{}, &adv, 1, func(_ shaping.Output, _, ry float32) {
 			y = ry
 			found = true
 		})
@@ -56,8 +56,8 @@ func TestWalkStringSharedLineAscent(t *testing.T) {
 		return y
 	}
 
-	asciiAscent := soloAscent("A")
-	otherAscent := soloAscent("⌘") // '⌘', present in the symbol font but not the text font
+	asciiAscent := soloAscent(ascii, "A")
+	otherAscent := soloAscent(other, "⌘") // '⌘', present in the symbol font but not the text font
 	if asciiAscent == otherAscent {
 		t.Fatal("test fonts have identical ascent, can't verify sharing between distinct ascents")
 	}
@@ -474,3 +474,25 @@ func TestWalkStringKeycapInText(t *testing.T) {
 //	f.IndexInvoked = true
 //	return f.IndexFunc(r)
 //}
+
+// A sequence asking for emoji presentation must not be cut out of a joined
+// sequence the colour font draws as one glyph.
+func TestWalkStringKeepsJoinedEmojiWhole(t *testing.T) {
+	text := loadMeasureFont(theme.DefaultTextMonospaceFont())
+	emoji := loadMeasureFont(theme.DefaultEmojiFont())
+	faces := &dynamicFontMap{family: "sans-serif", faces: []*font.Face{text, emoji}, fixed: 2}
+
+	for name, s := range map[string]string{
+		"rainbow flag":         "\U0001F3F3\uFE0F\u200D\U0001F308",
+		"eye in speech bubble": "\U0001F441\uFE0F\u200D\U0001F5E8\uFE0F",
+	} {
+		glyphs := 0
+		adv := float32(0)
+		walkString(faces, s, float32ToFixed266(24), fyne.TextStyle{}, &adv, 1,
+			func(run shaping.Output, _, _ float32) { glyphs += len(run.Glyphs) })
+		assert.Equal(t, 1, glyphs, name)
+	}
+
+	assert.Nil(t, colourFace(faces, []rune("0\uFE0F")), "a digit is an emoji only as a keycap")
+	assert.Equal(t, emoji, colourFace(cjkFontMap{dynamicFontMap: faces}, []rune("\u2764\uFE0F")))
+}

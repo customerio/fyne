@@ -291,7 +291,11 @@ func drawRunByGlyph(r *render.Renderer, run shaping.Output, dst draw.Image, c co
 		}
 		one := shaping.Output{Face: run.Face, Glyphs: []shaping.Glyph{g}}
 		one.Glyphs[0].XOffset, one.Glyphs[0].YOffset = 0, 0
-		drawShapedRun(r, one, dst, int(penX), int(math.Round(float64(penY))))
+		if svg, ok := run.Face.GlyphDataSVG(g.GlyphID); ok {
+			drawSVGGlyph(r, svg.Source, run.Face, dst, penX, penY)
+			continue
+		}
+		r.DrawShapedRunAt(one, dst, int(penX), int(math.Round(float64(penY))))
 	}
 }
 
@@ -713,27 +717,45 @@ func resolveSequence(faces shaping.Fontmap, seq []rune) *font.Face {
 	return nil
 }
 
-// colourFace returns the first font set up with the map that draws seq in
-// colour. A text font that has the base rune comes before it in the list, and
-// would draw a sequence asking for emoji presentation as text.
+// colourFace returns the colour font a sequence asking for emoji presentation
+// has to be sent to, because a text font ahead of it has the base rune and
+// would draw it as text. It is nil when the base rune goes to a colour font
+// anyway, which leaves a joined sequence such as a rainbow flag in one run.
 func colourFace(faces shaping.Fontmap, seq []rune) *font.Face {
-	d, ok := faces.(*dynamicFontMap)
-	if !ok {
+	var d *dynamicFontMap
+	switch m := faces.(type) {
+	case *dynamicFontMap:
+		d = m
+	case cjkFontMap:
+		d = m.dynamicFontMap
+	default:
+		return nil
+	}
+	// A digit, # or * is an emoji only as a keycap.
+	keycap := len(seq) == 3
+	if seq[0] < unicode.MaxASCII && !keycap {
+		return nil
+	}
+	if base := d.ResolveFace(seq[0]); drawsInColour(base, seq[0]) {
 		return nil
 	}
 	for _, face := range d.faces[:d.fixed] {
-		gid, ok := face.NominalGlyph(seq[0])
-		if !ok || !isSVGGlyph(face, gid) {
+		if !drawsInColour(face, seq[0]) {
 			continue
 		}
-		if len(seq) < 3 {
-			return face
+		if keycap {
+			if _, ok := face.NominalGlyph(keycapMark); !ok {
+				continue
+			}
 		}
-		if _, ok := face.NominalGlyph(seq[2]); ok { // the keycap
-			return face
-		}
+		return face
 	}
 	return nil
+}
+
+func drawsInColour(face *font.Face, r rune) bool {
+	gid, ok := face.NominalGlyph(r)
+	return ok && isSVGGlyph(face, gid)
 }
 
 // coversSequence reports whether one face has a glyph for every rune of seq.
