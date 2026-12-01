@@ -254,7 +254,7 @@ func drawText(dst draw.Image, s string, c color.Color, f shaping.Fontmap, fontSi
 			drawRunByGlyph(&r, run, dst, c, fontSize, scale, float32(int(x)-offset), float32(yPix))
 			return
 		}
-		r.DrawShapedRunAt(run, dst, int(x)-offset, yPix)
+		drawShapedRun(&r, run, dst, int(x)-offset, yPix)
 	})
 }
 
@@ -291,7 +291,7 @@ func drawRunByGlyph(r *render.Renderer, run shaping.Output, dst draw.Image, c co
 		}
 		one := shaping.Output{Face: run.Face, Glyphs: []shaping.Glyph{g}}
 		one.Glyphs[0].XOffset, one.Glyphs[0].YOffset = 0, 0
-		r.DrawShapedRunAt(one, dst, int(penX), int(math.Round(float64(penY))))
+		drawShapedRun(r, one, dst, int(penX), int(math.Round(float64(penY))))
 	}
 }
 
@@ -497,7 +497,10 @@ func walkString(faces shaping.Fontmap, s string, textSize fixed.Int26_6, style f
 		spacew = scale * fixed266ToFloat32(shaped.space.Advance)
 	}
 
-	maxAscent := fixed.Int26_6(0)
+	// The primary font's ascent is the least the baseline can be, or a string
+	// all in a shorter fallback font, such as an emoji drawn as a word of its
+	// own, sits higher than the text beside it and than the baseline measured.
+	maxAscent := shaped.space.LineBounds.Ascent
 	collect := func(run shaping.Output, runX float32) {
 		if run.LineBounds.Ascent > maxAscent {
 			maxAscent = run.LineBounds.Ascent
@@ -681,6 +684,10 @@ func emojiSequenceLen(text []rune, i, end int) int {
 // resolveSequence returns the one face to shape a whole emoji sequence in, or
 // nil to leave the choice to the segmenter.
 func resolveSequence(faces shaping.Fontmap, seq []rune) *font.Face {
+	if face := colourFace(faces, seq); face != nil {
+		return face
+	}
+
 	var candidates []*font.Face
 	torn := false
 	for _, r := range seq {
@@ -700,6 +707,29 @@ func resolveSequence(faces shaping.Fontmap, seq []rune) *font.Face {
 
 	for _, face := range candidates {
 		if coversSequence(face, seq) {
+			return face
+		}
+	}
+	return nil
+}
+
+// colourFace returns the first font set up with the map that draws seq in
+// colour. A text font that has the base rune comes before it in the list, and
+// would draw a sequence asking for emoji presentation as text.
+func colourFace(faces shaping.Fontmap, seq []rune) *font.Face {
+	d, ok := faces.(*dynamicFontMap)
+	if !ok {
+		return nil
+	}
+	for _, face := range d.faces[:d.fixed] {
+		gid, ok := face.NominalGlyph(seq[0])
+		if !ok || !isSVGGlyph(face, gid) {
+			continue
+		}
+		if len(seq) < 3 {
+			return face
+		}
+		if _, ok := face.NominalGlyph(seq[2]); ok { // the keycap
 			return face
 		}
 	}
