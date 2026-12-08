@@ -36,29 +36,131 @@ var (
 // when it handed over the OnStopped hook, and Run then waited on that
 // goroutine in WaitForEvents, so the process never exited.
 type mainQueue struct {
-	mu      sync.RWMutex
-	stopped bool
-	ch      *async.UnboundedChan[funcData]
+	mu          sync.Mutex
+	stopped     bool
+	done        bool
+	items       []funcData
+	head        int
+	notify      chan struct{}
+	wakeEnabled bool
+	wakePending bool
+	wakeFn      func()
+	wakeMu      sync.RWMutex
+	wakeActive  atomic.Bool
 }
 
 func newMainQueue() *mainQueue {
-	return &mainQueue{ch: async.NewUnboundedChan[funcData]()}
+	return &mainQueue{
+		notify: make(chan struct{}, 1),
+	}
 }
 
 // post queues fn, and reports false, queuing nothing, once stop has run.
 func (q *mainQueue) post(fn funcData) bool {
-	q.mu.RLock()
-	defer q.mu.RUnlock()
+	q.mu.Lock()
 	if q.stopped {
+		q.mu.Unlock()
 		return false
 	}
-	// The channel's own goroutine always takes from In, so this does not
-	// hold the lock for long.
-	q.ch.In() <- fn
+	q.items = append(q.items, fn)
+	select {
+	case q.notify <- struct{}{}:
+	default:
+	}
+	shouldWake := q.wakeEnabled && !q.wakePending
+	if shouldWake {
+		q.wakePending = true
+	}
+	wake := q.wakeFn
+	q.mu.Unlock()
+
+	if shouldWake && wake != nil {
+		q.invokeWake(wake)
+	}
 	return true
 }
 
-func (q *mainQueue) out() <-chan funcData { return q.ch.Out() }
+func (q *mainQueue) notifyCh() <-chan struct{} { return q.notify }
+
+func (q *mainQueue) pop() (funcData, bool) {
+	q.mu.Lock()
+	if q.head >= len(q.items) {
+		q.mu.Unlock()
+		return funcData{}, false
+	}
+	fn := q.items[q.head]
+	q.items[q.head] = funcData{} // release closure references for GC
+	q.head++
+	if q.head == len(q.items) {
+		if cap(q.items) > 1024 {
+			q.items = nil
+		} else {
+			q.items = q.items[:0]
+		}
+		q.head = 0
+	}
+	q.mu.Unlock()
+	return fn, true
+}
+
+func (q *mainQueue) enableWake(fn func()) {
+	q.wakeMu.Lock()
+	q.mu.Lock()
+	q.wakeFn = fn
+	q.wakeEnabled = true
+	q.wakePending = false
+	q.wakeActive.Store(true)
+	q.mu.Unlock()
+	q.wakeMu.Unlock()
+}
+
+func (q *mainQueue) disableWake() {
+	q.wakeMu.Lock()
+	q.wakeActive.Store(false)
+	q.mu.Lock()
+	q.wakeEnabled = false
+	q.wakeFn = nil
+	q.mu.Unlock()
+	q.wakeMu.Unlock()
+}
+
+func (q *mainQueue) invokeWake(wake func()) {
+	q.wakeMu.RLock()
+	if q.wakeActive.Load() {
+		wake()
+	}
+	q.wakeMu.RUnlock()
+}
+
+// prepareWait reports whether the main loop can safely sleep in the OS run loop.
+// It clears wakePending only when the queue is empty and shutdown has not started,
+// closing any lost-wakeup race with post or signalQuit.
+func (q *mainQueue) prepareWait() bool {
+	q.mu.Lock()
+	if q.head < len(q.items) || q.stopped || q.done {
+		q.mu.Unlock()
+		return false
+	}
+	q.wakePending = false
+	q.mu.Unlock()
+	return true
+}
+
+// signalQuit marks shutdown in progress and wakes a sleeping OS run loop.
+func (q *mainQueue) signalQuit() {
+	q.mu.Lock()
+	q.done = true
+	shouldWake := q.wakeEnabled && !q.wakePending
+	if shouldWake {
+		q.wakePending = true
+	}
+	wake := q.wakeFn
+	q.mu.Unlock()
+
+	if shouldWake && wake != nil {
+		q.invokeWake(wake)
+	}
+}
 
 // stop refuses further functions, then answers every caller still waiting on
 // one queued before, without running it: GLFW has terminated, and what was
@@ -68,12 +170,12 @@ func (q *mainQueue) out() <-chan funcData { return q.ch.Out() }
 func (q *mainQueue) stop() {
 	q.mu.Lock()
 	q.stopped = true
+	remaining := q.items[q.head:]
+	q.items = nil
+	q.head = 0
 	q.mu.Unlock()
 
-	q.ch.Close()
-	// Close hands what it holds to Out and then closes it; reading until it
-	// does catches every function queued before stopped was set.
-	for f := range q.ch.Out() {
+	for _, f := range remaining {
 		if f.done != nil {
 			f.done <- struct{}{}
 		}
@@ -189,63 +291,73 @@ func (d *gLDriver) runGL() {
 		f()
 	}
 
-	eventTick := time.NewTicker(time.Second / 60)
+	d.runLoop(time.Second / 60)
+	d.Terminate()
+
+	// as we are shutting down make sure we drain the pending funcQueue and close it out.
+	// This comes before the OnStopped hook is queued: the event goroutine
+	// then always finds the queue stopped and runs the hook itself.
+	funcQueue.stop()
+
+	l, _ := fyne.CurrentApp().Lifecycle().(*app.Lifecycle)
+	if f := l.OnStopped(); f != nil {
+		l.QueueEvent(f)
+	}
+}
+
+// drainFuncQueue runs queued main-thread functions until the queue is empty or
+// d.done is closed. It reports true when shutdown has been signaled.
+func (d *gLDriver) drainFuncQueue() bool {
 	for {
 		select {
 		case <-d.done:
-			eventTick.Stop()
-			d.Terminate()
-
-			// as we are shutting down make sure we drain the pending funcQueue and close it out.
-			// This comes before the OnStopped hook is queued: the event goroutine
-			// then always finds the queue stopped and runs the hook itself.
-			funcQueue.stop()
-
-			l, _ := fyne.CurrentApp().Lifecycle().(*app.Lifecycle)
-			if f := l.OnStopped(); f != nil {
-				l.QueueEvent(f)
-			}
-			return
-		case f := <-funcQueue.out():
-			f.f()
-			if f.done != nil {
-				f.done <- struct{}{}
-			}
-		case <-eventTick.C:
-			d.pollEvents()
-			for i := 0; i < len(d.windows); i++ {
-				w, _ := d.windows[i].(*window)
-				w.ensurePositionProcessed()
-
-				if w.viewport == nil {
-					continue
-				}
-
-				if w.viewport.ShouldClose() {
-					d.destroyWindow(w, i)
-					i-- // Trailing windows are moved forward one step.
-					continue
-				}
-
-				expand := w.shouldExpand
-				fullScreen := w.fullScreen
-
-				if expand && !fullScreen {
-					w.fitContent()
-					shouldExpand := w.shouldExpand
-					w.shouldExpand = false
-					view := w.viewport
-
-					if shouldExpand && runtime.GOOS != goos.JavaScript {
-						view.SetSize(w.shouldWidth, w.shouldHeight)
-					}
-				}
-			}
-
-			d.animation.TickAnimations()
-			d.drawSingleFrame()
+			return true
+		default:
+		}
+		f, ok := funcQueue.pop()
+		if !ok {
+			return false
+		}
+		f.f()
+		if f.done != nil {
+			f.done <- struct{}{}
 		}
 	}
+}
+
+func (d *gLDriver) stepFrame() {
+	d.pollEvents()
+	for i := 0; i < len(d.windows); i++ {
+		w, _ := d.windows[i].(*window)
+		w.ensurePositionProcessed()
+
+		if w.viewport == nil {
+			continue
+		}
+
+		if w.viewport.ShouldClose() {
+			d.destroyWindow(w, i)
+			i-- // Trailing windows are moved forward one step.
+			continue
+		}
+
+		expand := w.shouldExpand
+		fullScreen := w.fullScreen
+
+		if expand && !fullScreen {
+			w.fitContent()
+			shouldExpand := w.shouldExpand
+			w.shouldExpand = false
+			view := w.viewport
+
+			if shouldExpand && runtime.GOOS != goos.JavaScript {
+				view.SetSize(w.shouldWidth, w.shouldHeight)
+			}
+		}
+	}
+
+	d.animation.TickAnimations()
+	d.drawSingleFrame()
 }
 
 func (d *gLDriver) destroyWindow(w *window, index int) {
