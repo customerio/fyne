@@ -80,7 +80,7 @@ func (q *mainQueue) post(fn funcData) bool {
 	return true
 }
 
-func (q *mainQueue) notifyCh() <-chan struct{} { return q.notify }
+const maxRetainedMainQueueCap = 1024
 
 func (q *mainQueue) pop() (funcData, bool) {
 	q.mu.Lock()
@@ -92,7 +92,7 @@ func (q *mainQueue) pop() (funcData, bool) {
 	q.items[q.head] = funcData{} // release closure references for GC
 	q.head++
 	if q.head == len(q.items) {
-		if cap(q.items) > 1024 {
+		if cap(q.items) > maxRetainedMainQueueCap {
 			q.items = nil
 		} else {
 			q.items = q.items[:0]

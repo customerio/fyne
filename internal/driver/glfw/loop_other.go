@@ -11,7 +11,7 @@ func (d *gLDriver) runLoop(frameInterval time.Duration) {
 		select {
 		case <-d.done:
 			return
-		case <-funcQueue.notifyCh():
+		case <-funcQueue.notify:
 			if d.drainFuncQueue() {
 				return
 			}
