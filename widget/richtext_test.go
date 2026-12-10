@@ -1548,6 +1548,82 @@ func (l largeTextTheme) Size(n fyne.ThemeSizeName) float32 {
 	return l.Theme.Size(n)
 }
 
+// listMarkdown is a numbered item that wraps, a list inside it and a code
+// block, the blocks whose text is not at the top level.
+const listMarkdown = "1. a numbered item that wraps onto more lines than one\n\n   - nested and also long enough to wrap\n\n```\ncode in a block\n```"
+
+// richLayout is where t's rows break and its minimum size.
+func richLayout(t *RichText) ([]string, fyne.Size) {
+	rows := make([]string, t.rows())
+	for i := range rows {
+		rows[i] = string(t.row(i))
+	}
+	return rows, t.MinSize()
+}
+
+// appThemed is the layout of markdown at width under th applied to the
+// whole app, the layout a rich text overriding its theme with th must have.
+func appThemed(t *testing.T, th fyne.Theme, markdown string, wrap fyne.TextWrap, width float32) ([]string, fyne.Size) {
+	test.ApplyTheme(t, th)
+	defer test.ApplyTheme(t, theme.DefaultTheme())
+	text := NewRichTextFromMarkdown(markdown)
+	text.Wrapping = wrap
+	w := test.NewTempWindow(t, text)
+	if width > 0 {
+		w.Resize(fyne.NewSize(width, 600))
+		text.Resize(fyne.NewSize(width, 600))
+	}
+	return richLayout(text)
+}
+
+// Text inside a list or a code block is measured and drawn in the rich
+// text's own theme, as text outside one is: from the first MinSize, after
+// new markdown at the same width, and after the theme changes.
+func TestRichText_BlocksTakeTheWidgetsTheme(t *testing.T) {
+	test.NewTempApp(t)
+	large := largeTextTheme{theme.DefaultTheme()}
+
+	t.Run("first MinSize", func(t *testing.T) {
+		_, want := appThemed(t, large, "- one\n- two", fyne.TextWrapOff, 0)
+		text := NewRichTextFromMarkdown("- one\n- two")
+		cache.OverrideTheme(text, large)
+		assert.Equal(t, want, text.MinSize())
+	})
+
+	t.Run("new markdown at the same width", func(t *testing.T) {
+		wantRows, wantMin := appThemed(t, large, listMarkdown, fyne.TextWrapWord, 300)
+		text := NewRichTextFromMarkdown("words")
+		text.Wrapping = fyne.TextWrapWord
+		cache.OverrideTheme(text, large)
+		w := test.NewTempWindow(t, text)
+		w.Resize(fyne.NewSize(300, 600))
+		text.Resize(fyne.NewSize(300, 600))
+		text.ParseMarkdown(listMarkdown)
+		rows, min := richLayout(text)
+		assert.Equal(t, wantRows, rows, "rows break where they do in the theme drawn")
+		assert.Equal(t, wantMin, min)
+	})
+
+	t.Run("theme changed", func(t *testing.T) {
+		wantRows, wantMin := appThemed(t, large, listMarkdown, fyne.TextWrapWord, 300)
+		text := NewRichTextFromMarkdown(listMarkdown)
+		text.Wrapping = fyne.TextWrapWord
+		w := test.NewTempWindow(t, text)
+		w.Resize(fyne.NewSize(300, 600))
+		text.Resize(fyne.NewSize(300, 600))
+		cache.OverrideTheme(text, large)
+		text.Refresh()
+		rows, min := richLayout(text)
+		assert.Equal(t, wantRows, rows)
+		assert.Equal(t, wantMin, min)
+		for _, o := range cache.Renderer(text).Objects() {
+			if txt, ok := o.(*canvas.Text); ok && strings.TrimSpace(txt.Text) != "" {
+				assert.Equal(t, large.Size(theme.SizeNameText), txt.TextSize, "%q is drawn at the size it was measured at", txt.Text)
+			}
+		}
+	})
+}
+
 // Text in a list, and in a list inside it, takes its size from the rich
 // text's theme, as text outside a list does, so it is drawn at the size it
 // was measured at.
