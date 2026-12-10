@@ -5,6 +5,7 @@ import (
 	"unicode/utf8"
 
 	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/theme"
 )
 
@@ -156,7 +157,9 @@ func (b *rowBoundsBuilder) appendObject(seg RichTextSegment, depth int) {
 
 	vis := b.text.cachedSegmentVisual(seg, 0)
 	if marker, ok := seg.(*listMarkerSegment); ok {
-		marker.Update(vis) // a cached marker may have been sized for another theme
+		if text, ok := vis.(*canvas.Text); ok {
+			marker.size(text) // a cached marker may have been sized for another theme
+		}
 	}
 	itemMin := vis.MinSize()
 	if seg.Inline() {

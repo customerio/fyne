@@ -146,6 +146,7 @@ func (t *RichText) MinSize() fyne.Size {
 // Refresh triggers a redraw of the rich text.
 func (t *RichText) Refresh() {
 	t.minCache = fyne.Size{}
+	t.themeCache = nil // measure in the theme the widget has now, not the one it last drew with
 	t.updateRowBounds()
 	t.checkSelection()
 
