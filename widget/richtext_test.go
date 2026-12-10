@@ -1616,9 +1616,9 @@ func TestRichText_BlocksTakeTheWidgetsTheme(t *testing.T) {
 		w.Resize(fyne.NewSize(300, 600))
 		text.Resize(fyne.NewSize(300, 600))
 		text.ParseMarkdown(listMarkdown)
-		rows, min := richLayout(text)
+		rows, minSize := richLayout(text)
 		assert.Equal(t, wantRows, rows, "rows break where they do in the theme drawn")
-		assert.Equal(t, wantMin, min)
+		assert.Equal(t, wantMin, minSize)
 	})
 
 	t.Run("theme changed", func(t *testing.T) {
@@ -1630,9 +1630,9 @@ func TestRichText_BlocksTakeTheWidgetsTheme(t *testing.T) {
 		text.Resize(fyne.NewSize(300, 600))
 		cache.OverrideTheme(text, large)
 		text.Refresh()
-		rows, min := richLayout(text)
+		rows, minSize := richLayout(text)
 		assert.Equal(t, wantRows, rows)
-		assert.Equal(t, wantMin, min)
+		assert.Equal(t, wantMin, minSize)
 		var drawn []string
 		for _, o := range cache.Renderer(text).Objects() {
 			if txt, ok := o.(*canvas.Text); ok && strings.TrimSpace(txt.Text) != "" {
@@ -1657,8 +1657,8 @@ func TestRichText_BlocksTakeTheWidgetsTheme(t *testing.T) {
 		text.Refresh()
 		cache.OverrideTheme(text, second)
 		text.Refresh()
-		rows, min := richLayout(text)
+		rows, minSize := richLayout(text)
 		assert.Equal(t, wantRows, rows, "rows break with the second theme's padding and size together")
-		assert.Equal(t, wantMin, min)
+		assert.Equal(t, wantMin, minSize)
 	})
 }
