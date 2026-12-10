@@ -20,6 +20,8 @@ type funcData struct {
 	done chan struct{} // Zero allocation signalling channel
 }
 
+const defaultFrameInterval = time.Second / 60
+
 // channel for queuing functions on the main thread
 var (
 	funcQueue = newMainQueue()
@@ -135,7 +137,7 @@ func (d *gLDriver) runGL() {
 		f()
 	}
 
-	d.runLoop(time.Second / 60)
+	d.runLoop(defaultFrameInterval)
 	d.Terminate()
 
 	// as we are shutting down make sure we drain the pending funcQueue and close it out.

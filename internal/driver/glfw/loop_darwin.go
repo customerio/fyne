@@ -2,10 +2,17 @@
 
 package glfw
 
+/*
+#cgo CFLAGS: -x objective-c
+#cgo LDFLAGS: -framework AppKit
+
+void postCocoaEmptyEvent(void);
+*/
+import "C"
+
 import (
 	"os"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/go-gl/glfw/v3.4/glfw"
@@ -13,8 +20,18 @@ import (
 
 const (
 	darwinPollLoopEnv       = "FYNE_DARWIN_POLL_LOOP"
+	initialMainQueueCap     = 16
 	maxRetainedMainQueueCap = 1024
 )
+
+// postEmptyEvent wakes Cocoa's CFRunLoop directly instead of calling
+// go-gl/glfw's glfw.PostEmptyEvent wrapper. That wrapper invokes panicError()
+// against go-gl/glfw's process-wide lastError channel, which would race with
+// main-thread GLFW calls that emit accepted errors (such as SetIcon or
+// GetClipboardString) and panic on arbitrary background goroutines.
+func postEmptyEvent() {
+	C.postCocoaEmptyEvent()
+}
 
 // mainQueue carries functions to the macOS main loop until the loop stops.
 //
@@ -25,21 +42,23 @@ const (
 // when it handed over the OnStopped hook, and Run then waited on that
 // goroutine in WaitForEvents, so the process never exited.
 //
-// Using a mutex-guarded slice directly (instead of an unbounded forwarding
-// goroutine) lets prepareWait clear wakePending atomically against post and
-// signalQuit, avoiding any lost wakeup when sleeping in CFRunLoop.
+// Using a mutex-guarded ring buffer directly (instead of an unbounded
+// forwarding goroutine) lets prepareWait clear wakePending atomically against
+// post and signalQuit, avoiding any lost wakeup when sleeping in CFRunLoop,
+// while bounding memory to peak concurrent backlog rather than cumulative posts.
 type mainQueue struct {
 	mu          sync.Mutex
 	stopped     bool
 	done        bool
 	items       []funcData
 	head        int
-	notify      chan struct{}
+	count       int
+	notify      chan struct{} // used by the FYNE_DARWIN_POLL_LOOP=1 fallback loop
 	wakeEnabled bool
 	wakePending bool
 	wakeFn      func()
 	wakeMu      sync.RWMutex
-	wakeActive  atomic.Bool
+	wakeActive  bool
 }
 
 func newMainQueue() *mainQueue {
@@ -55,7 +74,7 @@ func (q *mainQueue) post(fn funcData) bool {
 		q.mu.Unlock()
 		return false
 	}
-	q.items = append(q.items, fn)
+	q.pushLocked(fn)
 	select {
 	case q.notify <- struct{}{}:
 	default:
@@ -73,25 +92,81 @@ func (q *mainQueue) post(fn funcData) bool {
 	return true
 }
 
+func (q *mainQueue) pushLocked(fn funcData) {
+	if q.count == len(q.items) {
+		newCap := len(q.items) * 2
+		if newCap == 0 {
+			newCap = initialMainQueueCap
+		}
+		buf := make([]funcData, newCap)
+		if q.count > 0 {
+			n := copy(buf, q.items[q.head:])
+			copy(buf[n:], q.items[:q.head])
+		}
+		q.items = buf
+		q.head = 0
+	}
+	tail := (q.head + q.count) % len(q.items)
+	q.items[tail] = fn
+	q.count++
+}
+
 func (q *mainQueue) pop() (funcData, bool) {
 	q.mu.Lock()
-	if q.head >= len(q.items) {
-		q.mu.Unlock()
+	fn, ok := q.popLocked(false)
+	q.mu.Unlock()
+	return fn, ok
+}
+
+func (q *mainQueue) popForPoll() (funcData, bool) {
+	q.mu.Lock()
+	fn, ok := q.popLocked(true)
+	q.mu.Unlock()
+	return fn, ok
+}
+
+func (q *mainQueue) popLocked(reNotify bool) (funcData, bool) {
+	if q.count == 0 {
 		return funcData{}, false
 	}
 	fn := q.items[q.head]
 	q.items[q.head] = funcData{} // release closure references for GC
 	q.head++
 	if q.head == len(q.items) {
-		if cap(q.items) > maxRetainedMainQueueCap {
-			q.items = nil
-		} else {
-			q.items = q.items[:0]
-		}
 		q.head = 0
 	}
-	q.mu.Unlock()
+	q.count--
+	if q.count == 0 {
+		if len(q.items) > maxRetainedMainQueueCap {
+			q.items = nil
+		}
+		q.head = 0
+	} else {
+		if len(q.items) > maxRetainedMainQueueCap && q.count <= maxRetainedMainQueueCap/4 {
+			buf := make([]funcData, maxRetainedMainQueueCap)
+			q.copyLiveLocked(buf)
+			q.items = buf
+			q.head = 0
+		}
+		if reNotify {
+			select {
+			case q.notify <- struct{}{}:
+			default:
+			}
+		}
+	}
 	return fn, true
+}
+
+func (q *mainQueue) copyLiveLocked(dst []funcData) {
+	firstEnd := q.head + q.count
+	if firstEnd > len(q.items) {
+		firstEnd = len(q.items)
+	}
+	n := copy(dst, q.items[q.head:firstEnd])
+	if n < q.count {
+		copy(dst[n:], q.items[:q.count-n])
+	}
 }
 
 func (q *mainQueue) enableWake(fn func()) {
@@ -100,14 +175,14 @@ func (q *mainQueue) enableWake(fn func()) {
 	q.wakeFn = fn
 	q.wakeEnabled = true
 	q.wakePending = false
-	q.wakeActive.Store(true)
+	q.wakeActive = true
 	q.mu.Unlock()
 	q.wakeMu.Unlock()
 }
 
 func (q *mainQueue) disableWake() {
 	q.wakeMu.Lock()
-	q.wakeActive.Store(false)
+	q.wakeActive = false
 	q.mu.Lock()
 	q.wakeEnabled = false
 	q.wakeFn = nil
@@ -117,10 +192,10 @@ func (q *mainQueue) disableWake() {
 
 func (q *mainQueue) invokeWake(wake func()) {
 	q.wakeMu.RLock()
-	if q.wakeActive.Load() {
+	defer q.wakeMu.RUnlock()
+	if q.wakeActive {
 		wake()
 	}
-	q.wakeMu.RUnlock()
 }
 
 // prepareWait reports whether the main loop can safely sleep in the OS run loop.
@@ -128,7 +203,7 @@ func (q *mainQueue) invokeWake(wake func()) {
 // closing any lost-wakeup race with post or signalQuit.
 func (q *mainQueue) prepareWait() bool {
 	q.mu.Lock()
-	if q.head < len(q.items) || q.stopped || q.done {
+	if q.count > 0 || q.stopped || q.done {
 		q.mu.Unlock()
 		return false
 	}
@@ -161,9 +236,14 @@ func (q *mainQueue) signalQuit() {
 func (q *mainQueue) stop() {
 	q.mu.Lock()
 	q.stopped = true
-	remaining := q.items[q.head:]
+	var remaining []funcData
+	if q.count > 0 {
+		remaining = make([]funcData, q.count)
+		q.copyLiveLocked(remaining)
+	}
 	q.items = nil
 	q.head = 0
+	q.count = 0
 	q.mu.Unlock()
 
 	for _, f := range remaining {
@@ -177,14 +257,19 @@ func useDarwinPollLoop() bool {
 	return os.Getenv(darwinPollLoopEnv) == "1"
 }
 
-// drainFuncQueue runs queued main-thread functions until the queue is empty or
-// d.done is closed. It reports true when shutdown has been signaled.
-func (d *gLDriver) drainFuncQueue() bool {
-	for {
+// drainFuncQueue runs queued main-thread functions until the queue is empty,
+// d.done is closed, or deadline is reached (after running at least one queued
+// item so neither callbacks nor frames can starve each other).
+// It reports true when shutdown has been signaled.
+func (d *gLDriver) drainFuncQueue(deadline time.Time) bool {
+	for i := 0; ; i++ {
 		select {
 		case <-d.done:
 			return true
 		default:
+		}
+		if i > 0 && !time.Now().Before(deadline) {
+			return false
 		}
 		f, ok := funcQueue.pop()
 		if !ok {
@@ -201,15 +286,15 @@ func (d *gLDriver) runPollLoop(frameInterval time.Duration) {
 	eventTick := time.NewTicker(frameInterval)
 	defer eventTick.Stop()
 	for {
-		if d.drainFuncQueue() {
-			return
-		}
 		select {
 		case <-d.done:
 			return
 		case <-funcQueue.notify:
-			if d.drainFuncQueue() {
-				return
+			if f, ok := funcQueue.popForPoll(); ok {
+				f.f()
+				if f.done != nil {
+					f.done <- struct{}{}
+				}
 			}
 		case <-eventTick.C:
 			d.stepFrame()
@@ -223,12 +308,12 @@ func (d *gLDriver) runLoop(frameInterval time.Duration) {
 		return
 	}
 
-	funcQueue.enableWake(glfw.PostEmptyEvent)
+	funcQueue.enableWake(postEmptyEvent)
 	defer funcQueue.disableWake()
 
 	nextTick := time.Now().Add(frameInterval)
 	for {
-		if d.drainFuncQueue() {
+		if d.drainFuncQueue(nextTick) {
 			return
 		}
 
@@ -239,7 +324,7 @@ func (d *gLDriver) runLoop(frameInterval time.Duration) {
 			if !nextTick.After(now) {
 				nextTick = now.Add(frameInterval)
 			}
-			if d.drainFuncQueue() {
+			if d.drainFuncQueue(nextTick) {
 				return
 			}
 		}
