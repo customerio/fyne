@@ -38,13 +38,11 @@ func TestMainQueue_StopAnswersEveryWaiter(t *testing.T) {
 		close(start)
 		// The loop serves a few before it stops, as it would.
 		for i := 0; i < round%4; i++ {
-			select {
-			case f := <-q.out():
+			if f, ok := q.pop(); ok {
 				f.f()
 				if f.done != nil {
 					f.done <- struct{}{}
 				}
-			default:
 			}
 		}
 		q.stop()
