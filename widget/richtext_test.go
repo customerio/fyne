@@ -1537,3 +1537,37 @@ func TestText_findSpaceIndex(t *testing.T) {
 		})
 	}
 }
+
+// largeTextTheme is the default theme with text twice its size.
+type largeTextTheme struct{ fyne.Theme }
+
+func (l largeTextTheme) Size(n fyne.ThemeSizeName) float32 {
+	if n == theme.SizeNameText {
+		return 2 * l.Theme.Size(n)
+	}
+	return l.Theme.Size(n)
+}
+
+// Text in a list, and in a list inside it, takes its size from the rich
+// text's theme, as text outside a list does, so it is drawn at the size it
+// was measured at.
+func TestRichText_ListTextTakesTheWidgetsTheme(t *testing.T) {
+	test.NewTempApp(t)
+	text := NewRichTextFromMarkdown("1. a numbered item that wraps\n\n   - nested")
+	text.Wrapping = fyne.TextWrapWord
+	th := largeTextTheme{theme.DefaultTheme()}
+	cache.OverrideTheme(text, th)
+	w := test.NewTempWindow(t, text)
+	w.Resize(fyne.NewSize(400, 400))
+
+	want := th.Size(theme.SizeNameText)
+	seen := map[string]bool{}
+	for _, o := range cache.Renderer(text).Objects() {
+		if txt, ok := o.(*canvas.Text); ok && strings.TrimSpace(txt.Text) != "" {
+			seen[strings.TrimSpace(txt.Text)] = true
+			assert.Equal(t, want, txt.TextSize, "%q is drawn at the app's size, not its widget's", txt.Text)
+		}
+	}
+	assert.True(t, seen["1."], "the list's number is drawn")
+	assert.True(t, seen["nested"], "the nested item is drawn")
+}

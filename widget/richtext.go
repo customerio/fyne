@@ -149,16 +149,25 @@ func (t *RichText) Refresh() {
 	t.updateRowBounds()
 	t.checkSelection()
 
-	for _, s := range t.Segments {
+	t.adopt(t.Segments)
+
+	t.BaseWidget.Refresh()
+}
+
+// adopt makes t the parent of segs and of the segments inside their blocks,
+// so text in a list or paragraph takes its colour and size from t's theme,
+// as text outside one does.
+func (t *RichText) adopt(segs []RichTextSegment) {
+	for _, s := range segs {
 		switch seg := s.(type) {
 		case *TextSegment:
 			seg.parent = t
 		case *listMarkerSegment:
 			seg.parent = t
+		case RichTextBlock:
+			t.adopt(seg.Segments())
 		}
 	}
-
-	t.BaseWidget.Refresh()
 }
 
 // Resize sets a new size for the rich text.
