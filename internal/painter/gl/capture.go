@@ -51,10 +51,10 @@ func (p *painter) Capture(c fyne.Canvas) image.Image {
 	}
 }
 
-func (p *painter) CaptureFrame(c fyne.Canvas, buf []uint8) ([]uint8, int, int) {
+func (p *painter) CaptureFrame(c fyne.Canvas, buf []uint8) (pixels []uint8, width, height int) {
 	pos := fyne.NewPos(c.Size().Width, c.Size().Height)
-	width, height := c.PixelCoordinateForPosition(pos)
-	pixels := buf
+	width, height = c.PixelCoordinateForPosition(pos)
+	pixels = buf
 	if cap(pixels) < width*height*4 {
 		pixels = make([]uint8, width*height*4)
 	}

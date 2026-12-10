@@ -378,15 +378,21 @@ func (l *listMarkerSegment) Update(o fyne.CanvasObject) {
 	if !ok {
 		return
 	}
-	text.Text = l.marker()
+	l.size(text)
 	col := l.colorName
 	if col == "" {
 		col = theme.ColorNameForeground
 	}
 	text.Color = theme.ColorForWidget(col, l.parent)
+	text.Refresh()
+}
+
+// size applies what this marker's width depends on to its visual, without
+// asking for it to be drawn again.
+func (l *listMarkerSegment) size(text *canvas.Text) {
+	text.Text = l.marker()
 	text.TextSize = theme.SizeForWidget(theme.SizeNameText, l.parent)
 	text.TextStyle = fyne.TextStyle{Bold: true}
-	text.Refresh()
 }
 
 // Select does nothing for a list marker.

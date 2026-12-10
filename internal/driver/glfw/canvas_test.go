@@ -735,7 +735,7 @@ func TestGlCanvas_CaptureFrame(t *testing.T) {
 		require.Equal(t, img.Bounds().Dy(), height)
 		require.Len(t, pix, width*height*4)
 		r, g, b, _ := img.At(0, height-1).RGBA()
-		assert.Equal(t, []uint8{uint8(r >> 8), uint8(g >> 8), uint8(b >> 8)}, pix[0:3])
+		assert.Equal(t, []uint8{uint8(r >> 8), uint8(g >> 8), uint8(b >> 8)}, pix[0:3]) //nolint:gosec // RGBA is 16 bits a channel, so >>8 fits a byte
 	})
 
 	t.Run("given a buffer large enough, CaptureFrame should fill it in place", func(t *testing.T) {
