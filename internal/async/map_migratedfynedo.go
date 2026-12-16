@@ -11,6 +11,9 @@ type Map[K any, V any] struct {
 
 // Delete deletes the value for a key.
 func (m *Map[K, V]) Delete(key K) {
+	if nilKey(key) {
+		return
+	}
 	delete(m.m, key)
 }
 
@@ -22,6 +25,9 @@ func (m *Map[K, V]) Len() (count int) {
 // Load returns the value stored in the map for a key, or nil if no value is present.
 // The ok result indicates whether value was found in the map.
 func (m *Map[K, V]) Load(key K) (value V, ok bool) {
+	if nilKey(key) {
+		return value, false
+	}
 	val, ok := m.m[key]
 	return val, ok
 }
@@ -29,6 +35,9 @@ func (m *Map[K, V]) Load(key K) (value V, ok bool) {
 // LoadAndDelete deletes the value for a key, returning the previous value if any.
 // The loaded result reports whether the key was present.
 func (m *Map[K, V]) LoadAndDelete(key K) (value V, loaded bool) {
+	if nilKey(key) {
+		return value, false
+	}
 	val, ok := m.m[key]
 	delete(m.m, key)
 	return val, ok
@@ -38,6 +47,9 @@ func (m *Map[K, V]) LoadAndDelete(key K) (value V, loaded bool) {
 // Otherwise, it stores and returns the given value.
 // The loaded result is true if the value was loaded, false if stored.
 func (m *Map[K, V]) LoadOrStore(key K, value V) (actual V, loaded bool) {
+	if nilKey(key) {
+		return value, false
+	}
 	if m.m == nil {
 		m.m = make(map[any]V)
 	}
@@ -60,6 +72,9 @@ func (m *Map[K, V]) Range(f func(key K, value V) bool) {
 
 // Store sets the value for a key.
 func (m *Map[K, V]) Store(key K, value V) {
+	if nilKey(key) {
+		return
+	}
 	if m.m == nil {
 		m.m = make(map[any]V)
 	}

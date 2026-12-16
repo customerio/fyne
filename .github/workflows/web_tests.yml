@@ -30,3 +30,24 @@ jobs:
           exec_js="$(go env GOROOT)/lib/wasm/go_js_wasm_exec"
           [ -x "$exec_js" ] || exec_js="$(go env GOROOT)/misc/wasm/go_js_wasm_exec"
           go test -exec="$exec_js" ./internal/driver/glfw/browser/
+
+  # Go 1.27 crashes on a nil interface map key on js/wasm (golang/go#83042) and go.mod's Go does not, so this pins it to check async.Map's guard.
+  wasm_nil_key:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: "1.27"
+
+      - name: Test async.Map under Node.js on Go 1.27
+        env:
+          GOOS: js
+          GOARCH: wasm
+        run: |
+          exec_js="$(go env GOROOT)/lib/wasm/go_js_wasm_exec"
+          go test -exec="$exec_js" ./internal/async/
+          go test -tags migrated_fynedo -exec="$exec_js" ./internal/async/
