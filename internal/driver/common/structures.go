@@ -14,6 +14,10 @@ type deduplicatedObjectQueue struct {
 
 // In adds an object to the queue if it is not already present.
 func (q *deduplicatedObjectQueue) In(obj fyne.CanvasObject) {
+	// A nil object is dropped because dedup ignores nil keys, so it would be queued on every call.
+	if obj == nil {
+		return
+	}
 	_, exists := q.dedup.Load(obj)
 	if exists {
 		return

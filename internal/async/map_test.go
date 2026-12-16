@@ -99,3 +99,60 @@ func TestMap_CombinedLoad(t *testing.T) {
 	assert.Equal(t, &str, actual)
 	assert.True(t, ok)
 }
+
+func TestMap_NilKeyIgnored(t *testing.T) {
+	m := async.Map[any, int]{}
+	key := &struct{ n int }{}
+	m.Store(key, 1)
+
+	var nilKey any
+	m.Store(nilKey, 2)
+	assert.Equal(t, 1, m.Len())
+
+	num, ok := m.Load(nilKey)
+	assert.Equal(t, 0, num)
+	assert.False(t, ok)
+
+	actual, loaded := m.LoadOrStore(nilKey, 3)
+	assert.Equal(t, 3, actual)
+	assert.False(t, loaded)
+	assert.Equal(t, 1, m.Len())
+
+	num, ok = m.LoadAndDelete(nilKey)
+	assert.Equal(t, 0, num)
+	assert.False(t, ok)
+
+	m.Delete(nilKey)
+	num, ok = m.Load(key)
+	assert.Equal(t, 1, num)
+	assert.True(t, ok)
+}
+
+// TestMap_NilKeyInALargeMap holds more than 896 entries because that is where
+// js/wasm crashed on a nil key, so run it under js/wasm too.
+func TestMap_NilKeyInALargeMap(t *testing.T) {
+	m := async.Map[any, int]{}
+	for i := 0; i < 1000; i++ {
+		m.Store(&struct{ n int }{i}, i)
+	}
+
+	var nilKey any
+	_, ok := m.Load(nilKey)
+	assert.False(t, ok)
+	m.Store(nilKey, 1)
+	_, loaded := m.LoadOrStore(nilKey, 1)
+	assert.False(t, loaded)
+	_, ok = m.LoadAndDelete(nilKey)
+	assert.False(t, ok)
+	m.Delete(nilKey)
+	assert.Equal(t, 1000, m.Len())
+}
+
+func TestMap_NilPointerKeyKept(t *testing.T) {
+	m := async.Map[*int, int]{}
+	m.Store(nil, 1)
+
+	num, ok := m.Load(nil)
+	assert.Equal(t, 1, num)
+	assert.True(t, ok)
+}

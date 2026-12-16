@@ -37,6 +37,13 @@ func TestDeduplicatedObjectQueue(t *testing.T) {
 	assert.Equal(t, uint64(1), queue.Len())
 }
 
+func TestDeduplicatedObjectQueue_NilIgnored(t *testing.T) {
+	queue := deduplicatedObjectQueue{queue: async.NewCanvasObjectQueue()}
+	queue.In(nil)
+	queue.In(nil)
+	assert.Zero(t, queue.Len())
+}
+
 func TestOverlayStack(t *testing.T) {
 	stack := overlayStack{}
 	stack.Canvas = test.NewTempWindow(t, widget.NewLabel("Empty")).Canvas()
