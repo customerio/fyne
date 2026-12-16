@@ -86,9 +86,6 @@ type window struct {
 	mousePressed                    fyne.CanvasObject
 	mouseClickCount                 int
 	mouseCancelFunc                 context.CancelFunc
-	// focusedByPress is what a press handler focused, so the release that
-	// ends the click keeps it.
-	focusedByPress fyne.Focusable
 
 	// cursorPosition, when set, reports where the cursor is, for tests.
 	cursorPosition func() (xpos, ypos float64, ok bool)

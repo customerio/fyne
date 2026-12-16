@@ -177,42 +177,6 @@ func (c *Canvas) Focus(obj fyne.Focusable) {
 	fyne.LogError("Failed to focus object which is not part of the canvas’ content, menu or overlays.", nil)
 }
 
-// FocusState is what each focus layer of a canvas had focused at one moment,
-// so a driver can tell afterwards whether a handler moved focus.
-type FocusState struct {
-	layers  []*app.FocusManager
-	focused []fyne.Focusable
-}
-
-// FocusState records what the content, the menu and each overlay have
-// focused, so FocusMovedSince can compare against it.
-func (c *Canvas) FocusState() FocusState {
-	layers := append([]*app.FocusManager{c.contentFocusMgr, c.menuFocusMgr}, c.overlays.ListFocusManagers()...)
-	focused := make([]fyne.Focusable, len(layers))
-	for i, mgr := range layers {
-		if mgr != nil {
-			focused[i] = mgr.Focused()
-		}
-	}
-	return FocusState{layers: layers, focused: focused}
-}
-
-// FocusMovedSince reports whether the top focus layer now focuses something
-// other than it did in s, or is new and focuses something, so an overlay
-// closing, which only uncovers a layer's earlier focus, is not a move.
-func (c *Canvas) FocusMovedSince(s FocusState) bool {
-	mgr := c.focusManager()
-	if mgr == nil || mgr.Focused() == nil {
-		return false
-	}
-	for i, layer := range s.layers {
-		if layer == mgr {
-			return mgr.Focused() != s.focused[i]
-		}
-	}
-	return true
-}
-
 // Focused returns the current focused object.
 func (c *Canvas) Focused() fyne.Focusable {
 	mgr := c.focusManager()

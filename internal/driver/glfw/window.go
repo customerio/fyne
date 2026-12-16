@@ -524,7 +524,6 @@ func (w *window) processMouseClicked(button desktop.MouseButton, action action, 
 		AbsolutePosition: mousePos,
 	}
 
-	focusBefore := w.canvas.FocusState()
 	coMouse := co
 	if wid, ok := co.(desktop.Mouseable); ok {
 		mev := &desktop.MouseEvent{
@@ -536,7 +535,20 @@ func (w *window) processMouseClicked(button desktop.MouseButton, action action, 
 		w.mouseClickedHandleMouseable(mev, action, wid)
 	}
 
-	w.unfocusOnClickAway(co, focusBefore, mousePos, button, action)
+	focused := w.canvas.Focused()
+	if wid, ok := co.(fyne.Focusable); !ok || wid != focused {
+		ignore := false
+		if focusedObj, ok := focused.(fyne.CanvasObject); ok {
+			found, _, _ := w.findObjectAtPositionMatching(w.canvas, mousePos, func(object fyne.CanvasObject) bool {
+				return object == focusedObj
+			})
+			ignore = found != nil
+		}
+
+		if !ignore { // if the currently focused widget is under the mouse then ignore this tap unfocus
+			w.canvas.Unfocus()
+		}
+	}
 
 	switch action {
 	case press:
@@ -593,39 +605,6 @@ func (w *window) processMouseClicked(button desktop.MouseButton, action action, 
 	if action == release && button == desktop.MouseButtonPrimary && !mouseDragStarted {
 		w.mouseClickedHandleTapDoubleTap(co, ev)
 	}
-}
-
-// unfocusOnClickAway clears focus when a click lands away from the focused
-// object, unless a handler of this click's press or release moved focus,
-// because the handler chose where it goes.
-func (w *window) unfocusOnClickAway(co fyne.CanvasObject, before common.FocusState, mousePos fyne.Position, button desktop.MouseButton, action action) {
-	focused := w.canvas.Focused()
-	moved := w.canvas.FocusMovedSince(before)
-	if action == press {
-		if w.mouseButton == 0 { // a press while another button is held is part of the same click
-			w.focusedByPress = nil
-		}
-		if moved {
-			w.focusedByPress = focused
-		}
-	}
-	focusedByClick := moved || (focused != nil && focused == w.focusedByPress)
-	if action == release && w.mouseButton&^button == 0 {
-		w.focusedByPress = nil
-	}
-	if wid, ok := co.(fyne.Focusable); focusedByClick || (ok && wid == focused) {
-		return
-	}
-
-	if focusedObj, ok := focused.(fyne.CanvasObject); ok {
-		found, _, _ := w.findObjectAtPositionMatching(w.canvas, mousePos, func(object fyne.CanvasObject) bool {
-			return object == focusedObj
-		})
-		if found != nil { // if the currently focused widget is under the mouse then ignore this tap unfocus
-			return
-		}
-	}
-	w.canvas.Unfocus()
 }
 
 // refreshMousePosOnPress moves the pointer to where the cursor really is, so a press
