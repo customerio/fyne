@@ -1,35 +1,78 @@
 package theme
 
 import (
+	"bytes"
 	"image/color"
+	"sync/atomic"
+
+	gofont "github.com/go-text/typesetting/font"
 
 	"fyne.io/fyne/v2"
 )
 
-// DefaultEmojiFont returns the font resource for the built-in emoji font.
-// This may return nil if the application was packaged without an emoji font.
+// emojiFont holds the emoji font in emoji, because an atomic.Value needs one concrete type.
+type emojiFont struct {
+	font fyne.Resource
+}
+
+// emoji holds the font that SetDefaultEmojiFont set, so the painter can read it from any goroutine.
+var emoji atomic.Value
+
+// DefaultEmojiFont returns the font resource for the default emoji font.
+// This returns nil if the application was built with -tags no_emoji, and on the web until SetDefaultEmojiFont is called.
 //
 // Since: 2.4
 func DefaultEmojiFont() fyne.Resource {
-	return emoji
+	if held, ok := emoji.Load().(emojiFont); ok {
+		return held.font
+	}
+	return bundledEmoji
+}
+
+// SetDefaultEmojiFont sets the font that DefaultEmojiFont returns and draws every window's text again with it.
+// A web app starts with no emoji font, so that its download is smaller, and can pass one here once it has fetched it.
+// Passing nil removes the emoji font; a font that is empty or does not parse is logged and the current one is kept.
+//
+// Since: 2.9
+func SetDefaultEmojiFont(font fyne.Resource) {
+	if font != nil {
+		if _, err := gofont.ParseTTF(bytes.NewReader(font.Content())); err != nil {
+			fyne.LogError("emoji font "+font.Name()+" was not set", err)
+			return
+		}
+	}
+	emoji.Store(emojiFont{font: font})
+
+	app := fyne.CurrentApp()
+	if app == nil {
+		return
+	}
+	// The settings clear the font caches and refresh each window when they apply again, so the new font is drawn.
+	if s, ok := app.Settings().(interface{ RefreshFonts() }); ok {
+		s.RefreshFonts()
+	}
 }
 
 // DefaultTextBoldFont returns the font resource for the built-in bold font style.
+// This is the monospace font if the application was built with -tags no_default_text_fonts.
 func DefaultTextBoldFont() fyne.Resource {
 	return bold
 }
 
 // DefaultTextBoldItalicFont returns the font resource for the built-in bold and italic font style.
+// This is the monospace font if the application was built with -tags no_default_text_fonts.
 func DefaultTextBoldItalicFont() fyne.Resource {
 	return bolditalic
 }
 
 // DefaultTextFont returns the font resource for the built-in regular font style.
+// This is the monospace font if the application was built with -tags no_default_text_fonts.
 func DefaultTextFont() fyne.Resource {
 	return regular
 }
 
 // DefaultTextItalicFont returns the font resource for the built-in italic font style.
+// This is the monospace font if the application was built with -tags no_default_text_fonts.
 func DefaultTextItalicFont() fyne.Resource {
 	return italic
 }

@@ -36,9 +36,10 @@ func TestCachedFontFace_OverrideScopeWithOtherFont(t *testing.T) {
 	painter.ClearFontCache()
 	app := painter.CachedFontFace(fyne.TextStyle{}, nil, nil)
 
-	mono := canvas.NewText("mono", nil)
-	cache.OverrideTheme(mono, fontTheme{theme.DefaultTheme(), theme.DefaultTextMonospaceFont()})
-	assert.NotSame(t, app, painter.CachedFontFace(fyne.TextStyle{}, nil, mono))
+	// The symbol font differs from the text font in every build, where the monospace font is the text font under no_default_text_fonts.
+	other := canvas.NewText("other", nil)
+	cache.OverrideTheme(other, fontTheme{theme.DefaultTheme(), theme.DefaultSymbolFont()})
+	assert.NotSame(t, app, painter.CachedFontFace(fyne.TextStyle{}, nil, other))
 }
 
 func TestCachedFontFace_RefreshedOverrideKeepsFaces(t *testing.T) {
