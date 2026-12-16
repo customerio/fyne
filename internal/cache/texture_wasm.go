@@ -2,12 +2,12 @@
 
 package cache
 
-import "github.com/fyne-io/gl-js"
+import "fyne.io/fyne/v2/internal/painter/gl/webgl"
 
 // TextureType represents an uploaded GL texture
-type TextureType = gl.Texture
+type TextureType = webgl.Texture
 
-var NoTexture = gl.NoTexture
+var NoTexture = webgl.NoTexture
 
 type textureInfo struct {
 	textureCacheBase
@@ -18,5 +18,5 @@ type textureInfo struct {
 
 // IsValid will return true if the passed texture is potentially a texture
 func IsValid(texture TextureType) bool {
-	return gl.Texture(texture).IsValid()
+	return webgl.Texture(texture).IsValid()
 }
