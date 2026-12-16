@@ -744,7 +744,7 @@ func (w *window) capturesTab(modifier fyne.KeyModifier) bool {
 	return false
 }
 
-func (w *window) processKeyPressed(keyName fyne.KeyName, keyASCII fyne.KeyName, scancode int, action action, keyDesktopModifier fyne.KeyModifier) {
+func (w *window) processKeyPressed(keyName fyne.KeyName, keyASCII fyne.KeyName, scancode int, action action, keyDesktopModifier fyne.KeyModifier) (menuShortcut bool) {
 	keyEvent := &fyne.KeyEvent{Name: keyName, Physical: fyne.HardwareKey{ScanCode: scancode}, Repeat: action == repeat}
 
 	pendingMenuToggle := w.menuTogglePending
@@ -759,7 +759,7 @@ func (w *window) processKeyPressed(keyName fyne.KeyName, keyASCII fyne.KeyName, 
 				w.canvas.ToggleMenu()
 			case pendingMenuDeactivation:
 				if w.canvas.DismissMenu() {
-					return
+					return false
 				}
 			}
 		}
@@ -771,7 +771,7 @@ func (w *window) processKeyPressed(keyName fyne.KeyName, keyASCII fyne.KeyName, 
 		} else if w.canvas.onKeyUp != nil {
 			w.canvas.onKeyUp(keyEvent)
 		}
-		return // ignore key up in other core events
+		return false // ignore key up in other core events
 	case press:
 		switch keyName {
 		case desktop.KeyAltLeft, desktop.KeyAltRight:
@@ -803,9 +803,11 @@ func (w *window) processKeyPressed(keyName fyne.KeyName, keyASCII fyne.KeyName, 
 	modifierOtherThanShift := (keyDesktopModifier & fyne.KeyModifierControl) |
 		(keyDesktopModifier & fyne.KeyModifierAlt) |
 		(keyDesktopModifier & fyne.KeyModifierSuper)
-	if (keyName == fyne.KeyTab && modifierOtherThanShift == 0 && !w.capturesTab(keyDesktopModifier)) ||
-		w.triggersShortcut(keyName, keyASCII, keyDesktopModifier) {
-		return
+	if keyName == fyne.KeyTab && modifierOtherThanShift == 0 && !w.capturesTab(keyDesktopModifier) {
+		return false
+	}
+	if triggered, byMenu := w.triggersShortcut(keyName, keyASCII, keyDesktopModifier); triggered {
+		return byMenu
 	}
 
 	// No shortcut detected, pass down to TypedKey
@@ -814,6 +816,7 @@ func (w *window) processKeyPressed(keyName fyne.KeyName, keyASCII fyne.KeyName, 
 	} else if w.canvas.onTypedKey != nil {
 		w.canvas.onTypedKey(keyEvent)
 	}
+	return false
 }
 
 // charInput defines the character with modifiers callback which is called when a
@@ -866,7 +869,10 @@ func (w *window) processFocused(focus bool) {
 	}
 }
 
-func (w *window) triggersShortcut(localizedKeyName fyne.KeyName, key fyne.KeyName, modifier fyne.KeyModifier) bool {
+// triggersShortcut also reports whether the main menu took the shortcut, so a
+// web key's text is dropped only when a menu item consumed it, as a native
+// menu does.
+func (w *window) triggersShortcut(localizedKeyName fyne.KeyName, key fyne.KeyName, modifier fyne.KeyModifier) (triggered, byMenu bool) {
 	ctrlMod := fyne.KeyModifierControl
 	if isMacOSRuntime() {
 		ctrlMod = fyne.KeyModifierSuper
@@ -932,29 +938,32 @@ func (w *window) triggersShortcut(localizedKeyName fyne.KeyName, key fyne.KeyNam
 		}
 	}
 
-	if shortcut != nil {
-		if w.triggerMainMenuShortcut(shortcut) {
-			return true
-		}
-		if focused, ok := w.canvas.Focused().(fyne.Shortcutable); ok {
-			shouldRunShortcut := true
-			type selectableText interface {
-				fyne.Disableable
-				SelectedText() string
-			}
-			if selectableTextWid, ok := focused.(selectableText); ok && selectableTextWid.Disabled() {
-				shouldRunShortcut = shortcut.ShortcutName() == "Copy"
-			}
-			if shouldRunShortcut {
-				focused.TypedShortcut(shortcut)
-			}
-			return shouldRunShortcut
-		}
-		w.canvas.TypedShortcut(shortcut)
-		return true
+	if shortcut == nil {
+		return false, false
 	}
+	return w.dispatchShortcut(shortcut)
+}
 
-	return false
+func (w *window) dispatchShortcut(shortcut fyne.Shortcut) (triggered, byMenu bool) {
+	if w.triggerMainMenuShortcut(shortcut) {
+		return true, true
+	}
+	if focused, ok := w.canvas.Focused().(fyne.Shortcutable); ok {
+		shouldRunShortcut := true
+		type selectableText interface {
+			fyne.Disableable
+			SelectedText() string
+		}
+		if selectableTextWid, ok := focused.(selectableText); ok && selectableTextWid.Disabled() {
+			shouldRunShortcut = shortcut.ShortcutName() == "Copy"
+		}
+		if shouldRunShortcut {
+			focused.TypedShortcut(shortcut)
+		}
+		return shouldRunShortcut, false
+	}
+	w.canvas.TypedShortcut(shortcut)
+	return true, false
 }
 
 func (w *window) triggerMenuShortcut(sh fyne.Shortcut, m *fyne.Menu) bool {

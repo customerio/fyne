@@ -2,9 +2,9 @@
 
 package glfw
 
-import glfw "github.com/fyne-io/glfw-js"
+import "fyne.io/fyne/v2/internal/driver/glfw/browser"
 
 func initWindowHints() {
 	// Request an alpha channel so the WebGL canvas framebuffer is RGBA.
-	glfw.WindowHint(glfw.AlphaBits, 8)
+	browser.WindowHint(browser.AlphaBits, 8)
 }

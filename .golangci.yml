@@ -30,6 +30,18 @@ linters:
           - errcheck
           - gosec
           - revive
+      # Carried from fyne-io/glfw-js and fyne-io/gl-js with only the changes their READMEs list;
+      # the files we wrote are still linted.
+      - path: internal/(driver/glfw/browser/(browser|clipboard|context_webgl|hint)_wasm|driver/glfw/browser/glfw|painter/gl/webgl/(consts|doc|gl_webgl_convertions_wasm|gl_webgl_wasm|types_webgl_wasm))\.go$
+        linters:
+          - errcheck
+          - gocyclo
+          - gosec
+          - govet
+          - revive
+          - staticcheck
+          - unconvert
+          - unused
       - path: test/
         linters:
           - staticcheck
