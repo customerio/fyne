@@ -3,39 +3,105 @@
 package browser
 
 import (
+	"sync"
 	"sync/atomic"
 	"syscall/js"
 )
 
 var clipboard = js.Global().Get("navigator").Get("clipboard")
 
-// GetClipboardString returns the contents of the system clipboard, if it contains or is convertible to a UTF-8 encoded string.
-//
-// This function may only be called from the main thread.
-func GetClipboardString() string {
-	// The channel is buffered so the JS callbacks never block.
-	text := make(chan string, 1)
+// known is the clipboard text the page last saw, from its own write or a
+// paste event, which holds until the page loses focus, because only then can
+// another app or tab change the clipboard.
+var known struct {
+	sync.Mutex
+	text  string
+	valid bool
+	// target is the window a granted read pastes into, the last one
+	// created, because a page shows one.
+	target *Window
+}
 
-	read := js.FuncOf(func(this js.Value, p []js.Value) any {
-		content := p[0]
-		if !content.Truthy() {
-			text <- ""
+func remember(text string) {
+	known.Lock()
+	known.text, known.valid = text, true
+	known.Unlock()
+}
+
+// forgetClipboard drops the known text when the page loses focus, so the next
+// read asks the browser for what another app may have copied.
+func forgetClipboard() {
+	known.Lock()
+	known.text, known.valid = "", false
+	known.Unlock()
+}
+
+// setReadTarget makes w the window a granted read pastes into.
+func setReadTarget(w *Window) {
+	known.Lock()
+	known.target = w
+	known.Unlock()
+}
+
+// dropReadTarget leaves no window to paste into when w was it, so a read
+// granted after Destroy goes nowhere.
+func dropReadTarget(w *Window) {
+	known.Lock()
+	if known.target == w {
+		known.target = nil
+	}
+	known.Unlock()
+}
+
+// reading is set while a readText is outstanding, so repeated reads during a
+// permission prompt start no second one.
+var reading atomic.Bool
+
+// GetClipboardString returns the clipboard text the page last saw while it
+// kept focus, and otherwise "" at once, never waiting on navigator.clipboard,
+// whose readText can wait on a permission prompt and would park the main loop.
+// When it returns "" it starts a readText whose text, if the browser grants
+// it, reaches the focused object as a paste, so a menu's Paste still works.
+func GetClipboardString() string {
+	known.Lock()
+	text, valid := known.text, known.valid
+	known.Unlock()
+	if valid {
+		return text
+	}
+	readClipboard()
+	return ""
+}
+
+func readClipboard() {
+	if !clipboard.Truthy() || clipboard.Get("readText").IsUndefined() || !reading.CompareAndSwap(false, true) {
+		return
+	}
+
+	var read, failed js.Func
+	done := func() {
+		reading.Store(false)
+		read.Release()
+		failed.Release()
+	}
+	read = js.FuncOf(func(_ js.Value, args []js.Value) any {
+		defer done()
+		if len(args) == 0 || args[0].Type() != js.TypeString || args[0].String() == "" {
 			return nil
 		}
-
-		text <- content.String()
+		known.Lock()
+		w := known.target
+		known.Unlock()
+		if w != nil {
+			w.pasted(newPaste(args[0].String()))
+		}
 		return nil
 	})
-	defer read.Release()
-
-	handleError := js.FuncOf(func(this js.Value, args []js.Value) any {
-		text <- ""
+	failed = js.FuncOf(func(js.Value, []js.Value) any {
+		done() // denied, or outside a user gesture, which is the same as empty
 		return nil
 	})
-	defer handleError.Release()
-
-	clipboard.Call("readText").Call("then", read).Call("catch", handleError)
-	return <-text
+	clipboard.Call("readText").Call("then", read, failed)
 }
 
 // SetClipboardString sets the system clipboard to the specified UTF-8 encoded string.
@@ -43,7 +109,10 @@ func GetClipboardString() string {
 // This function may only be called from the main thread.
 func SetClipboardString(str string) {
 	clipboardWrites.Add(1)
-	clipboard.Call("writeText", str)
+	remember(str)
+	if clipboard.Truthy() {
+		clipboard.Call("writeText", str)
+	}
 }
 
 // clipboardWrites counts SetClipboardString calls, so a Paste can tell that
@@ -59,7 +128,10 @@ type Paste struct {
 	files  js.Value
 }
 
+// newPaste remembers its text as the clipboard's, because a paste event and a
+// granted read both carry what the clipboard holds.
 func newPaste(text string) Paste {
+	remember(text)
 	return Paste{text: text, writes: clipboardWrites.Load()}
 }
 

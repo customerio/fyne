@@ -24,7 +24,9 @@ Changes from upstream:
   `FocusTextInput`/`BlurTextInput` let the app use it for a virtual keyboard.
 - A paste event goes to a new paste callback as a `Paste`, whose text stands in
   for the clipboard until `SetClipboardString` next writes it.
-  `GetClipboardString`'s callbacks never block.
+- `GetClipboardString` never waits: it returns the text the page last copied
+  or was pasted until the page loses focus, and otherwise "" while it starts
+  a `readText` whose text, if granted, goes to the paste callback.
 - Before each key event, modifier presses and releases are sent wherever the
   event's modifier flags disagree with the keys seen, except for the event's
   own modifier (`keymods_wasm.go`); a modifier with no location counts as the

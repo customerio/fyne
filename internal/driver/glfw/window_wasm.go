@@ -86,6 +86,9 @@ type window struct {
 	mousePressed                    fyne.CanvasObject
 	mouseClickCount                 int
 	mouseCancelFunc                 context.CancelFunc
+	// focusedByPress is what a press handler focused, so the release that
+	// ends the click keeps it.
+	focusedByPress fyne.Focusable
 
 	// cursorPosition, when set, reports where the cursor is, for tests.
 	cursorPosition func() (xpos, ypos float64, ok bool)
@@ -537,11 +540,55 @@ func keyCodeToKeyName(code string) fyne.KeyName {
 	return fyne.KeyUnknown
 }
 
+// keyToName names a punctuation key by the character its keyCode prints
+// unshifted, through the desktop's keyCodeToKeyName, so ⌘⇧[ names
+// KeyLeftBracket as glfw's unshifted key name does there.
 func keyToName(code browser.Key) fyne.KeyName {
 	if ret := glfwKeyToKeyName(code); ret != fyne.KeyUnknown {
 		return ret
 	}
-	return convertASCII(code)
+	if ret := convertASCII(code); ret != fyne.KeyUnknown {
+		return ret
+	}
+	return keyCodeToKeyName(punctuation(code))
+}
+
+// Firefox reports these keyCodes for ; = and -, so they are named alongside
+// the 186, 187 and 189 that other browsers report.
+const (
+	firefoxKeySemicolon browser.Key = 59
+	firefoxKeyEqual     browser.Key = 61
+	firefoxKeyMinus     browser.Key = 173
+)
+
+// punctuation returns the character a punctuation key's keyCode prints on a
+// US layout without Shift, because a keyCode stays the same with Shift held.
+func punctuation(key browser.Key) string {
+	switch key {
+	case browser.KeyApostrophe:
+		return "'"
+	case browser.KeyComma:
+		return ","
+	case browser.KeyMinus, firefoxKeyMinus:
+		return "-"
+	case browser.KeyPeriod:
+		return "."
+	case browser.KeySlash:
+		return "/"
+	case browser.KeySemicolon, firefoxKeySemicolon:
+		return ";"
+	case browser.KeyEqual, firefoxKeyEqual:
+		return "="
+	case browser.KeyLeftBracket:
+		return "["
+	case browser.KeyBackslash:
+		return "\\"
+	case browser.KeyRightBracket:
+		return "]"
+	case browser.KeyGraveAccent:
+		return "`"
+	}
+	return ""
 }
 
 func convertAction(action browser.Action) action {

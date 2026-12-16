@@ -25,6 +25,11 @@ func init() {
 	isMacOS = goos.BrowserOnMac()
 
 	document := js.Global().Get("document")
+	if document.IsUndefined() {
+		// Node.js has no page, so the package's tests run there with no cursor.
+		setCursor = func(string) {}
+		return
+	}
 	style := document.Get("body").Get("style")
 	setStyleProperty := style.Get("setProperty").Call("bind", style)
 	setCursor = func(name string) {

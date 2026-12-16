@@ -145,6 +145,36 @@ func TestKeyDownSendsItsTextWithTheKey(t *testing.T) {
 	}, receive(t, sent, 5))
 }
 
+func TestPunctuationKeySendsItsKeyCodeWithAndWithoutShift(t *testing.T) {
+	for _, k := range []struct {
+		code           string
+		keyCode        int
+		plain, shifted string
+		want           Key
+	}{
+		{"Quote", 222, "'", "\"", KeyApostrophe},
+		{"Comma", 188, ",", "<", KeyComma},
+		{"Minus", 189, "-", "_", KeyMinus},
+		{"Period", 190, ".", ">", KeyPeriod},
+		{"Slash", 191, "/", "?", KeySlash},
+		{"Semicolon", 186, ";", ":", KeySemicolon},
+		{"Equal", 187, "=", "+", KeyEqual},
+		{"BracketLeft", 219, "[", "{", KeyLeftBracket},
+		{"Backslash", 220, "\\", "|", KeyBackslash},
+		{"BracketRight", 221, "]", "}", KeyRightBracket},
+		{"Backquote", 192, "`", "~", KeyGraveAccent},
+	} {
+		w, sent := recordingWindow(t)
+		assert.True(t, w.keyDown(keyEvent{code: k.code, keyCode: k.keyCode, key: k.plain, mods: ModSuper}))
+		w.keyUp(keyEvent{code: k.code, keyCode: k.keyCode, key: k.plain, mods: ModSuper})
+		assert.True(t, w.keyDown(keyEvent{code: k.code, keyCode: k.keyCode, key: k.shifted, mods: ModSuper | ModShift}))
+
+		got := receive(t, sent, 5)
+		assert.Equal(t, sentKey{k.want, Press, ModSuper, ""}, got[1], k.code)
+		assert.Equal(t, sentKey{k.want, Press, ModSuper | ModShift, ""}, got[4], "%s with Shift is the same key", k.code)
+	}
+}
+
 func TestKeyUpOfAKeyLeftToTheBrowserSendsOnlyModifiers(t *testing.T) {
 	w, sent := recordingWindow(t)
 	paste, modifier := ModControl, KeyLeftControl

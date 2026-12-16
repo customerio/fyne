@@ -30,6 +30,8 @@ jobs:
           exec_js="$(go env GOROOT)/lib/wasm/go_js_wasm_exec"
           [ -x "$exec_js" ] || exec_js="$(go env GOROOT)/misc/wasm/go_js_wasm_exec"
           go test -exec="$exec_js" ./internal/driver/glfw/browser/
+          # no_glfw leaves out the desktop window tests, which need a native window, so the web driver's own tests run.
+          go test -tags no_glfw -exec="$exec_js" ./internal/driver/glfw/
 
   # Go 1.27 crashes on a nil interface map key on js/wasm (golang/go#83042) and go.mod's Go does not, so this pins it to check async.Map's guard.
   wasm_nil_key:

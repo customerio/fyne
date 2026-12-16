@@ -137,6 +137,7 @@ func CreateWindow(_, _ int, title string, monitor *Monitor, share *Window) (*Win
 	}))
 
 	addGlobalEventListener.add("blur", newJsFuncFrom(func(this js.Value, args []js.Value) any {
+		forgetClipboard()
 		if w.focusCallback != nil {
 			go w.focusCallback(w, false)
 		}
@@ -322,6 +323,7 @@ func CreateWindow(_, _ int, title string, monitor *Monitor, share *Window) (*Win
 	w.addDropTarget(newJsFuncFrom)
 	w.addPointerLeave(newJsFuncFrom)
 	w.addMirror(newJsFuncFrom)
+	setReadTarget(w)
 
 	// Request first animation frame.
 	w.requestAnimationFrame = js.Global().Get("requestAnimationFrame").Call("bind", js.Global())
@@ -1061,6 +1063,7 @@ func (w *Window) Destroy() {
 		}
 	}
 
+	dropReadTarget(w)
 	w.removeTextInput()
 	w.removeLiveRegion()
 	w.removeEventListeners()

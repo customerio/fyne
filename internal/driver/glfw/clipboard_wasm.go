@@ -17,7 +17,9 @@ func NewClipboard() fyne.Clipboard {
 // clipboard represents the system clipboard
 type clipboard struct{}
 
-// Content returns the clipboard content
+// Content returns at once, because the browser's read can wait on a
+// permission prompt, so outside a paste event it may return "" and paste the
+// clipboard into the focused object once the browser grants the read.
 func (c clipboard) Content() string {
 	return browser.GetClipboardString()
 }
