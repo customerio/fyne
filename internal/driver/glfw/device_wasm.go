@@ -4,11 +4,11 @@ package glfw
 
 import (
 	"regexp"
-	"strings"
 	"syscall/js"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/internal/driver/glfw/browser"
+	"fyne.io/fyne/v2/internal/goos"
 )
 
 var (
@@ -22,7 +22,7 @@ func init() {
 	navigator := js.Global().Get("navigator")
 	isMobile = regexp.MustCompile("Android|iPhone|iPad|iPod").
 		MatchString(navigator.Get("userAgent").String())
-	isMacOS = strings.Contains(navigator.Get("platform").String(), "Mac")
+	isMacOS = goos.BrowserOnMac()
 
 	document := js.Global().Get("document")
 	style := document.Get("body").Get("style")

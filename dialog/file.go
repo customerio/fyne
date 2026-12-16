@@ -108,6 +108,9 @@ type FileDialog struct {
 	initialFileName string
 	// this will be the initial view in a FileDialog
 	initialView ViewLayout
+	// shownByPlatform is set when the platform's own picker stood in for the
+	// dialog, so SetOnClosed handlers still run without f.dialog.
+	shownByPlatform bool
 }
 
 // Declare conformity to Dialog interface
@@ -830,7 +833,7 @@ func (f *FileDialog) SetOnClosed(closed func()) {
 	originalCallback := f.onClosedCallback
 
 	f.onClosedCallback = func(response bool) {
-		if f.dialog == nil {
+		if f.dialog == nil && !f.shownByPlatform {
 			return
 		}
 		if originalCallback != nil {

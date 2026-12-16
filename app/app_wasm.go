@@ -11,6 +11,7 @@ import (
 
 	"fyne.io/fyne/v2"
 	intRepo "fyne.io/fyne/v2/internal/repository"
+	"fyne.io/fyne/v2/internal/webfile"
 	"fyne.io/fyne/v2/storage/repository"
 )
 
@@ -74,6 +75,8 @@ func stopWatchingTheme() {
 }
 
 func (a *fyneApp) registerRepositories() {
+	repository.Register(webfile.Scheme, webfile.Repository())
+
 	repo, err := intRepo.NewIndexDBRepository()
 	if err != nil {
 		fyne.LogError("failed to create repository: %v", err)

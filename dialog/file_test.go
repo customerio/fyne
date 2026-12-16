@@ -832,6 +832,20 @@ func TestSetOnClosedBeforeShow(t *testing.T) {
 	assert.True(t, onClosedCalled)
 }
 
+func TestSetOnClosedRunsWhenThePlatformsPickerStoodIn(t *testing.T) {
+	win := test.NewTempWindow(t, widget.NewLabel("Content"))
+	d := NewFileOpen(func(fyne.URIReadCloser, error) {}, win)
+	closed := 0
+	d.SetOnClosed(func() { closed++ })
+
+	d.onClosedCallback(false)
+	assert.Zero(t, closed, "a dialog never shown does not close")
+
+	d.shownByPlatform = true
+	d.onClosedCallback(true)
+	assert.Equal(t, 1, closed)
+}
+
 func TestFileDialogSizeBeforeShow(t *testing.T) {
 	win := test.NewTempWindow(t, widget.NewLabel("Content"))
 	win.Resize(fyne.NewSize(1000, 800))
