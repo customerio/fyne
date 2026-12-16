@@ -99,6 +99,9 @@ func (b *Button) AccessibilityLabel() string {
 	if b.Text != "" {
 		return b.Text
 	}
+	if b.Icon == nil {
+		return ""
+	}
 
 	return b.Icon.Name()
 }

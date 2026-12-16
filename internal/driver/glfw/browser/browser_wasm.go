@@ -44,9 +44,12 @@ func CreateWindow(_, _ int, title string, monitor *Monitor, share *Window) (*Win
 
 	body.Get("style").Call("setProperty", "margin", "0")
 
+	app := document.Call("createElement", "div")
+	body.Call("appendChild", app)
+
 	canvas := document.Call("createElement", "canvas")
 
-	body.Call("appendChild", canvas)
+	app.Call("appendChild", canvas)
 
 	// HACK: Go fullscreen /* canvas being sized asynchronously, we are using body the window inner Width/Height */?
 	width := js.Global().Get("innerWidth").Int()
@@ -65,6 +68,7 @@ func CreateWindow(_, _ int, title string, monitor *Monitor, share *Window) (*Win
 	setProperty.Invoke("height", "100dvh")
 
 	document.Set("title", title)
+	nameApp(app, title)
 
 	// Use glfw hints.
 	attrs := defaultAttributes()
@@ -86,6 +90,7 @@ func CreateWindow(_, _ int, title string, monitor *Monitor, share *Window) (*Win
 	}
 
 	w := &Window{
+		app:              app,
 		canvas:           canvas,
 		context:          context,
 		devicePixelRatio: devicePixelRatio,
@@ -307,6 +312,7 @@ func CreateWindow(_, _ int, title string, monitor *Monitor, share *Window) (*Win
 	}))
 
 	w.addTextInput(newJsFuncFrom)
+	w.addLiveRegion()
 	w.addDropTarget(newJsFuncFrom)
 	w.addPointerLeave(newJsFuncFrom)
 
@@ -327,6 +333,7 @@ func SwapInterval(interval int) error {
 }
 
 type Window struct {
+	app               js.Value
 	canvas            js.Value
 	context           js.Value
 	requestFullscreen bool // requestFullscreen is set to true when fullscreen should be entered as soon as possible (in a user input handler).
@@ -366,6 +373,9 @@ type Window struct {
 	skippedKeys     map[string]bool
 	pasteCallback   PasteCallback
 	removeTextInput func()
+
+	announcer        *announcer
+	removeLiveRegion func()
 
 	removeListeners     []func()
 	dropCallback        DropCallback
@@ -1014,6 +1024,7 @@ func (w *Window) GetClipboardString() string {
 
 func (w *Window) SetTitle(title string) {
 	document.Set("title", title)
+	nameApp(w.app, title)
 }
 
 func (w *Window) Show() {
@@ -1025,7 +1036,7 @@ func (w *Window) Hide() {
 }
 
 func (w *Window) Destroy() {
-	document.Get("body").Call("removeChild", w.canvas)
+	w.app.Call("remove")
 	if w.fullscreen {
 		if w.missing.fullscreen {
 			log.Println("warning: Fullscreen API unsupported")
@@ -1036,6 +1047,7 @@ func (w *Window) Destroy() {
 	}
 
 	w.removeTextInput()
+	w.removeLiveRegion()
 	w.removeEventListeners()
 	w.events.close()
 	for _, free := range w.eventHandlerCleanups {

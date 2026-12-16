@@ -32,6 +32,11 @@ Changes from upstream:
 - `SwapBuffers` returns at once in a hidden tab.
 - `Destroy` removes the textarea and the paste listener before releasing their
   functions.
+- The canvas and the textarea sit in a div with `role="application"` named by
+  the window title, when it has one. `SetFocus` names the textarea after the
+  focused object and, when focus moved, speaks it through a visually hidden
+  polite live region, at once after 250 ms of quiet and otherwise once focus
+  has been still for 250 ms (`a11y_wasm.go`).
 - Files dragged over the page are taken, so the browser never opens one in
   place of the app, and a drop goes to `SetDropCallback` as a JavaScript array
   of Files, after the cursor callback gets the drop's position
@@ -41,7 +46,8 @@ Changes from upstream:
 - `SetTextInputCaret` moves the input textarea onto the app's text caret, so an
   IME opens its candidate window there; the textarea does not wrap.
 - `isMac` reads the browser's platform through `internal/goos`.
-- `Destroy` removes every document and window listener the window added
+- `Destroy` removes the div holding the canvas and textarea, the live region,
+  and every document and window listener the window added
   (`listeners_wasm.go`) before releasing their functions.
 - The input textarea's text is at least 16px, so iOS Safari does not zoom on
   focus.

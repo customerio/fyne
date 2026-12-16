@@ -21,3 +21,12 @@ jobs:
           GOARCH: wasm
         working-directory: cmd/fyne_demo
         run: go build
+
+      - name: Test the browser backend under Node.js
+        env:
+          GOOS: js
+          GOARCH: wasm
+        run: |
+          exec_js="$(go env GOROOT)/lib/wasm/go_js_wasm_exec"
+          [ -x "$exec_js" ] || exec_js="$(go env GOROOT)/misc/wasm/go_js_wasm_exec"
+          go test -exec="$exec_js" ./internal/driver/glfw/browser/

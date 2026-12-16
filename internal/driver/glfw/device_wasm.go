@@ -50,8 +50,20 @@ func (*glDevice) showVirtualKeyboard() {
 }
 
 func connectKeyboard(c *glCanvas) {
-	c.OnFocus = handleKeyboard
-	c.OnUnfocus = hideVirtualKeyboard
+	c.OnFocus = func(obj fyne.Focusable) {
+		updateCanvasAccessibility(c)
+		handleKeyboard(obj)
+	}
+	c.OnUnfocus = func() {
+		updateCanvasAccessibility(c)
+		hideVirtualKeyboard()
+	}
+}
+
+func updateCanvasAccessibility(c *glCanvas) {
+	if w, ok := c.context.(*window); ok {
+		w.updateAccessibility()
+	}
 }
 
 func isMacOSRuntime() bool {
