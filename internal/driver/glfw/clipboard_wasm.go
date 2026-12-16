@@ -26,3 +26,21 @@ func (c clipboard) Content() string {
 func (c clipboard) SetContent(content string) {
 	browser.SetClipboardString(content)
 }
+
+// pasteClipboard answers with a paste event's text until the clipboard is
+// next written, so the paste shortcut that event dispatches raises no
+// permission prompt.
+type pasteClipboard struct {
+	paste browser.Paste
+}
+
+func (c pasteClipboard) Content() string {
+	if text, ok := c.paste.Text(); ok {
+		return text
+	}
+	return browser.GetClipboardString()
+}
+
+func (c pasteClipboard) SetContent(content string) {
+	browser.SetClipboardString(content)
+}

@@ -473,14 +473,27 @@ func convertASCII(key browser.Key) fyne.KeyName {
 	return fyne.KeyName(rune(key))
 }
 
-func (w *window) keyPressed(viewport *browser.Window, key browser.Key, scancode int, action browser.Action, mods browser.ModifierKey) {
+// keyPressed handles a key and the text it types in one main-loop call, so
+// nothing runs between them and a menu shortcut can swallow the text.
+func (w *window) keyPressed(viewport *browser.Window, key browser.Key, scancode int, action browser.Action, mods browser.ModifierKey, text string) {
 	keyName := keyToName(key)
 	keyDesktopModifier := desktopModifier(mods)
 	keyAction := convertAction(action)
 	keyASCII := convertASCII(key)
 
 	runOnMain(func() {
-		w.processKeyPressed(keyName, keyASCII, scancode, keyAction, keyDesktopModifier)
+		if w.processKeyPressed(keyName, keyASCII, scancode, keyAction, keyDesktopModifier) {
+			return
+		}
+		for _, r := range text {
+			w.processCharInput(r)
+		}
+	})
+}
+
+func (w *window) pasted(_ *browser.Window, p browser.Paste) {
+	runOnMain(func() {
+		w.dispatchShortcut(&fyne.ShortcutPaste{Clipboard: pasteClipboard{paste: p}})
 	})
 }
 
@@ -584,6 +597,7 @@ func (w *window) create() {
 	win.SetScrollCallback(w.mouseScrolled)
 	win.SetKeyCallback(w.keyPressed)
 	win.SetCharCallback(w.charInput)
+	win.SetPasteCallback(w.pasted)
 	win.SetFocusCallback(w.focused)
 
 	w.canvas.detectedScale = w.detectScale()

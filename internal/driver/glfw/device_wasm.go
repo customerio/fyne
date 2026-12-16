@@ -8,6 +8,7 @@ import (
 	"syscall/js"
 
 	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/internal/driver/glfw/browser"
 )
 
 var (
@@ -15,9 +16,6 @@ var (
 	isMacOS  bool
 
 	setCursor func(name string)
-
-	blurDummyEntry  func(...any) js.Value
-	focusDummyEntry func(...any) js.Value
 )
 
 func init() {
@@ -32,14 +30,6 @@ func init() {
 	setCursor = func(name string) {
 		setStyleProperty.Invoke("cursor", name)
 	}
-
-	dummyEntry := document.Call("getElementById", "dummyEntry")
-	if dummyEntry.IsNull() {
-		return
-	}
-
-	blurDummyEntry = dummyEntry.Get("blur").Call("bind", dummyEntry).Invoke
-	focusDummyEntry = dummyEntry.Get("focus").Call("bind", dummyEntry).Invoke
 }
 
 func (*glDevice) IsMobile() bool {
@@ -52,17 +42,11 @@ func (*glDevice) SystemScaleForWindow(w fyne.Window) float32 {
 }
 
 func (*glDevice) hideVirtualKeyboard() {
-	if blurDummyEntry == nil {
-		return
-	}
-	blurDummyEntry()
+	browser.BlurTextInput()
 }
 
 func (*glDevice) showVirtualKeyboard() {
-	if focusDummyEntry == nil {
-		return
-	}
-	focusDummyEntry()
+	browser.FocusTextInput()
 }
 
 func connectKeyboard(c *glCanvas) {

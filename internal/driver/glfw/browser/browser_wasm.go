@@ -89,6 +89,7 @@ func CreateWindow(_, _ int, title string, monitor *Monitor, share *Window) (*Win
 		canvas:           canvas,
 		context:          context,
 		devicePixelRatio: devicePixelRatio,
+		events:           newEventQueue(),
 	}
 
 	if w.canvas.Get("requestPointerLock").Equal(js.Undefined()) ||
@@ -123,7 +124,7 @@ func CreateWindow(_, _ int, title string, monitor *Monitor, share *Window) (*Win
 	// because Fyne's handler waits on its main loop, which can be parked in
 	// SwapBuffers waiting for a frame that this JS callback would hold back.
 	addGlobalEventListener.Invoke("focus", newJsFuncFrom(func(this js.Value, args []js.Value) any {
-		w.focusInput()
+		FocusTextInput()
 		if w.focusCallback != nil {
 			go w.focusCallback(w, true)
 		}
@@ -162,58 +163,16 @@ func CreateWindow(_, _ int, title string, monitor *Monitor, share *Window) (*Win
 		ke := args[0]
 		w.goFullscreenIfRequested()
 
-		mods := toModifierKey(ke)
-		keyCode := ke.Get("keyCode").Int()
-		name := ke.Get("key").String()
-		// A dead key, an IME's keys and the paste chord keep their default,
-		// so the browser composes into the input textarea or fires paste.
-		if ke.Get("isComposing").Bool() || keyCode == imeKeyCode || name == "Dead" || name == "Process" ||
-			isPasteChord(keyCode, mods, isMac) {
-			return nil
+		if w.keyDown(readKeyEvent(ke)) {
+			ke.Call("preventDefault")
 		}
-
-		action := Press
-		if ke.Get("repeat").Bool() {
-			action = Repeat
-		}
-
-		key := toKey(ke)
-		w.setKey(key, action)
-		changes := w.syncModifiers(mods)
-
-		var text string
-		if w.charCallback != nil && typesText(mods) {
-			text = keyText(name)
-		}
-		// One goroutine, so the modifier changes and the key arrive before its text.
-		go func() {
-			w.sendKeyChanges(changes, mods)
-			if w.keyCallback != nil {
-				w.keyCallback(w, key, keyCode, action, mods)
-			}
-			w.typeText(text)
-		}()
-
-		ke.Call("preventDefault")
 		return nil
 	}))
 	addDocumentEventListener.Invoke("keyup", newJsFuncFrom(func(this js.Value, args []js.Value) any {
 		ke := args[0]
 		w.goFullscreenIfRequested()
 
-		mods := toModifierKey(ke)
-		keyCode := ke.Get("keyCode").Int()
-		key := toKey(ke)
-		w.setKey(key, Release)
-		changes := w.syncModifiers(mods)
-
-		if w.keyCallback != nil {
-			go func() {
-				w.sendKeyChanges(changes, mods)
-				w.keyCallback(w, key, keyCode, Release, mods)
-			}()
-		}
-
+		w.keyUp(readKeyEvent(ke))
 		ke.Call("preventDefault")
 		return nil
 	}))
@@ -228,7 +187,7 @@ func CreateWindow(_, _ int, title string, monitor *Monitor, share *Window) (*Win
 
 		// Preventing the default below leaves focus where it was, so the input
 		// textarea takes it back here.
-		w.focusInput()
+		FocusTextInput()
 		w.mouseButton[button] = Press
 		if w.mouseButtonCallback != nil {
 			go w.mouseButtonCallback(w, MouseButton(button), Press, 0)
@@ -351,8 +310,7 @@ func CreateWindow(_, _ int, title string, monitor *Monitor, share *Window) (*Win
 
 	// Request first animation frame.
 	w.requestAnimationFrame = js.Global().Get("requestAnimationFrame").Call("bind", js.Global())
-	framePending.Store(true)
-	w.requestAnimationFrame.Invoke(animationFrameCallback)
+	w.requestFrame()
 
 	return w, nil
 }
@@ -402,7 +360,10 @@ type Window struct {
 	eventHandlerCleanups  []func()
 	requestAnimationFrame js.Value
 
-	input js.Value
+	events          *eventQueue
+	skippedKeys     map[string]bool
+	pasteCallback   PasteCallback
+	removeTextInput func()
 }
 
 func (w *Window) SetPos(xpos, ypos int) {
@@ -487,7 +448,9 @@ func (w *Window) SetMouseMovementCallback(cbfun MouseMovementCallback) (previous
 	return nil
 }
 
-type KeyCallback func(w *Window, key Key, scancode int, action Action, mods ModifierKey)
+// KeyCallback receives with a key press the text it types, so the app can
+// drop the text when the key fired a shortcut.
+type KeyCallback func(w *Window, key Key, scancode int, action Action, mods ModifierKey, text string)
 
 func (w *Window) SetKeyCallback(cbfun KeyCallback) (previous KeyCallback) {
 	w.keyCallback = cbfun
@@ -560,23 +523,32 @@ func (w *Window) SetShouldClose(value bool) {
 	//        Perhaps https://developer.mozilla.org/en-US/docs/Web/API/Window.close is relevant.
 }
 
-// frameWait bounds the wait for an animation frame, because a hidden tab gets
-// none and an input callback waiting on the parked main loop would then hold
-// the JS thread for good.
+// frameWait bounds the wait for an animation frame, because a tab hidden
+// during the wait gets none and would park the app's main loop.
 const frameWait = 100 * time.Millisecond
 
+// SwapBuffers returns at once in a hidden tab, because the browser sends it no
+// frames and throttles its timers, so waiting would park the main loop.
 func (w *Window) SwapBuffers() error {
+	if document.Get("hidden").Bool() {
+		return nil
+	}
+
+	w.requestFrame()
 	timer := time.NewTimer(frameWait)
 	defer timer.Stop()
 	select {
 	case <-animationFrameChan:
 	case <-timer.C:
 	}
+	w.requestFrame()
+	return nil
+}
 
+func (w *Window) requestFrame() {
 	if framePending.CompareAndSwap(false, true) {
 		w.requestAnimationFrame.Invoke(animationFrameCallback)
 	}
-	return nil
 }
 
 var animationFrameChan = make(chan struct{}, 1)
@@ -820,11 +792,6 @@ const (
 	KeyMenu         Key = -iota - 2
 )
 
-// toKey extracts Key from given KeyboardEvent.
-func toKey(ke js.Value) Key {
-	return keyFromCode(ke.Get("keyCode").Int(), ke.Get("location").Int())
-}
-
 // keyFromCode counts a modifier with no side, as some synthesized events send,
 // as the left one, so it is still a modifier.
 func keyFromCode(code, location int) Key {
@@ -1055,6 +1022,8 @@ func (w *Window) Destroy() {
 		}
 	}
 
+	w.removeTextInput()
+	w.events.close()
 	for _, free := range w.eventHandlerCleanups {
 		free()
 	}

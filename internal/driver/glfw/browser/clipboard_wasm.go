@@ -2,7 +2,10 @@
 
 package browser
 
-import "syscall/js"
+import (
+	"sync/atomic"
+	"syscall/js"
+)
 
 var clipboard = js.Global().Get("navigator").Get("clipboard")
 
@@ -10,12 +13,6 @@ var clipboard = js.Global().Get("navigator").Get("clipboard")
 //
 // This function may only be called from the main thread.
 func GetClipboardString() string {
-	// A read that answers a paste event uses that event's text, because
-	// reading the clipboard otherwise raises a permission prompt.
-	if text, ok := recentPaste(); ok {
-		return text
-	}
-
 	// The channel is buffered so the JS callbacks never block.
 	text := make(chan string, 1)
 
@@ -45,5 +42,41 @@ func GetClipboardString() string {
 //
 // This function may only be called from the main thread.
 func SetClipboardString(str string) {
+	clipboardWrites.Add(1)
 	clipboard.Call("writeText", str)
+}
+
+// clipboardWrites counts SetClipboardString calls, so a Paste can tell that
+// the clipboard changed after its event.
+var clipboardWrites atomic.Uint64
+
+// Paste is the text of one paste event, which stands in for the clipboard
+// until the clipboard is next written, so the paste it triggers reads it
+// without a permission prompt.
+type Paste struct {
+	text   string
+	writes uint64
+}
+
+func newPaste(text string) Paste {
+	return Paste{text: text, writes: clipboardWrites.Load()}
+}
+
+// Text reports false once the clipboard has been written since the paste
+// event, because its text is then no longer what the clipboard holds.
+func (p Paste) Text() (string, bool) {
+	if clipboardWrites.Load() != p.writes {
+		return "", false
+	}
+	return p.text, true
+}
+
+// PasteCallback receives each paste event, so the app can dispatch its paste
+// shortcut with the event's text.
+type PasteCallback func(w *Window, p Paste)
+
+func (w *Window) SetPasteCallback(cbfun PasteCallback) (previous PasteCallback) {
+	previous = w.pasteCallback
+	w.pasteCallback = cbfun
+	return previous
 }

@@ -3,6 +3,7 @@
 package browser
 
 import (
+	"syscall/js"
 	"testing"
 	"time"
 
@@ -19,19 +20,21 @@ func TestKeyText(t *testing.T) {
 		"Enter": "",
 		"Shift": "",
 		"":      "",
+		"\t":    "",
 	} {
 		assert.Equal(t, want, keyText(key), key)
 	}
 }
 
 func TestTypesText(t *testing.T) {
-	assert.True(t, typesText(0))
-	assert.True(t, typesText(ModShift))
-	assert.True(t, typesText(ModAlt), "Option types")
-	assert.True(t, typesText(ModControl|ModAlt), "AltGr types")
-	assert.False(t, typesText(ModControl))
-	assert.False(t, typesText(ModSuper))
-	assert.False(t, typesText(ModSuper|ModAlt))
+	assert.True(t, typesText(0, false))
+	assert.True(t, typesText(ModShift, false))
+	assert.True(t, typesText(ModAlt, false), "Option types")
+	assert.True(t, typesText(ModControl|ModAlt, true), "AltGr types")
+	assert.False(t, typesText(ModControl|ModAlt, false), "Control+Alt without AltGr is a chord")
+	assert.False(t, typesText(ModControl, false))
+	assert.False(t, typesText(ModSuper, false))
+	assert.False(t, typesText(ModSuper|ModAlt, false))
 }
 
 func TestIsPasteChord(t *testing.T) {
@@ -69,37 +72,192 @@ func TestKeyFromCode(t *testing.T) {
 func TestSyncModifiers(t *testing.T) {
 	w := &Window{}
 
-	assert.Empty(t, w.syncModifiers(0))
+	assert.Empty(t, w.syncModifiers(0, KeyA))
 
-	assert.Equal(t, []keyChange{{KeyLeftControl, Press}}, w.syncModifiers(ModControl))
-	assert.True(t, w.keyDown(KeyLeftControl))
-	assert.Empty(t, w.syncModifiers(ModControl), "a held modifier is pressed once")
+	assert.Equal(t, []keyChange{{KeyLeftControl, Press}}, w.syncModifiers(ModControl, KeyA))
+	assert.True(t, w.isDown(KeyLeftControl))
+	assert.Empty(t, w.syncModifiers(ModControl, KeyA), "a held modifier is pressed once")
 
 	w.setKey(KeyRightShift, Press)
-	assert.Empty(t, w.syncModifiers(ModControl|ModShift), "either side counts as held")
+	assert.Empty(t, w.syncModifiers(ModControl|ModShift, KeyA), "either side counts as held")
 
-	assert.Equal(t, []keyChange{{KeyRightShift, Release}, {KeyLeftControl, Release}}, w.syncModifiers(0))
-	assert.False(t, w.keyDown(KeyLeftControl))
-	assert.False(t, w.keyDown(KeyRightShift))
+	assert.Equal(t, []keyChange{{KeyRightShift, Release}, {KeyLeftControl, Release}}, w.syncModifiers(0, KeyA))
+	assert.False(t, w.isDown(KeyLeftControl))
+	assert.False(t, w.isDown(KeyRightShift))
 
-	assert.Equal(t, []keyChange{{KeyLeftAlt, Press}, {KeyLeftSuper, Press}}, w.syncModifiers(ModAlt|ModSuper))
+	assert.Equal(t, []keyChange{{KeyLeftAlt, Press}, {KeyLeftSuper, Press}}, w.syncModifiers(ModAlt|ModSuper, KeyA))
+}
+
+func TestSyncModifiersSkipsTheEventsOwnKey(t *testing.T) {
+	w := &Window{}
+
+	assert.Empty(t, w.syncModifiers(ModShift, KeyRightShift), "the right Shift's own press brings no left Shift")
+
+	w.setKey(KeyLeftControl, Press)
+	assert.Empty(t, w.syncModifiers(0, KeyLeftControl), "the Control release is the event itself")
+	assert.True(t, w.isDown(KeyLeftControl))
+}
+
+type sentKey struct {
+	key    Key
+	action Action
+	mods   ModifierKey
+	text   string
+}
+
+func recordingWindow(t *testing.T) (*Window, <-chan sentKey) {
+	sent := make(chan sentKey, 64)
+	w := &Window{events: newEventQueue()}
+	t.Cleanup(w.events.close)
+	w.keyCallback = func(_ *Window, key Key, _ int, action Action, mods ModifierKey, text string) {
+		sent <- sentKey{key, action, mods, text}
+	}
+	return w, sent
+}
+
+func receive(t *testing.T, sent <-chan sentKey, n int) []sentKey {
+	t.Helper()
+	var got []sentKey
+	for range n {
+		select {
+		case k := <-sent:
+			got = append(got, k)
+		case <-time.After(time.Second):
+			t.Fatalf("got %d of %d key events: %v", len(got), n, got)
+		}
+	}
+	return got
+}
+
+func TestKeyDownSendsItsTextWithTheKey(t *testing.T) {
+	w, sent := recordingWindow(t)
+
+	assert.True(t, w.keyDown(keyEvent{code: "KeyE", keyCode: 69, key: "é", mods: ModAlt}))
+	assert.True(t, w.keyDown(keyEvent{code: "KeyQ", keyCode: 81, key: "@", mods: ModControl | ModAlt, altGraph: true}))
+	assert.True(t, w.keyDown(keyEvent{code: "KeyQ", keyCode: 81, key: "q", mods: ModControl | ModAlt}))
+
+	assert.Equal(t, []sentKey{
+		{KeyLeftAlt, Press, ModAlt, ""},
+		{KeyE, Press, ModAlt, "é"},
+		{KeyLeftControl, Press, ModControl | ModAlt, ""},
+		{KeyQ, Press, ModControl | ModAlt, "@"},
+		{KeyQ, Press, ModControl | ModAlt, ""},
+	}, receive(t, sent, 5))
+}
+
+func TestKeyUpOfAKeyLeftToTheBrowserSendsOnlyModifiers(t *testing.T) {
+	w, sent := recordingWindow(t)
+	paste, modifier := ModControl, KeyLeftControl
+	if isMac {
+		paste, modifier = ModSuper, KeyLeftSuper
+	}
+
+	assert.False(t, w.keyDown(keyEvent{code: "Quote", keyCode: 222, key: "Dead"}))
+	w.keyUp(keyEvent{code: "Quote", keyCode: 222, key: "Dead"})
+	assert.False(t, w.keyDown(keyEvent{code: "KeyV", keyCode: 86, key: "v", mods: paste}))
+	w.keyUp(keyEvent{code: "KeyV", keyCode: 86, key: "v"})
+	w.keyDown(keyEvent{code: "KeyA", keyCode: 65, key: "a"})
+
+	assert.Equal(t, []sentKey{
+		{modifier, Press, paste, ""},
+		{modifier, Release, 0, ""},
+		{KeyA, Press, 0, "a"},
+	}, receive(t, sent, 3))
+	assert.Empty(t, w.skippedKeys)
+}
+
+func TestKeyEventsKeepTheirOrderWhileTheMainLoopIsParked(t *testing.T) {
+	w, sent := recordingWindow(t)
+	parked := make(chan struct{})
+	record := w.keyCallback
+	first := true
+	w.keyCallback = func(win *Window, key Key, scancode int, action Action, mods ModifierKey, text string) {
+		if first {
+			first = false
+			<-parked
+		}
+		record(win, key, scancode, action, mods, text)
+	}
+
+	w.keyDown(keyEvent{code: "KeyA", keyCode: 65, key: "a"})
+	w.keyDown(keyEvent{code: "KeyB", keyCode: 66, key: "b"})
+	close(parked)
+
+	assert.Equal(t, []sentKey{{KeyA, Press, 0, "a"}, {KeyB, Press, 0, "b"}}, receive(t, sent, 2))
+}
+
+func TestPasteIsQueuedAfterEarlierKeys(t *testing.T) {
+	w, sent := recordingWindow(t)
+	pasted := make(chan string, 1)
+	w.pasteCallback = func(_ *Window, p Paste) {
+		text, _ := p.Text()
+		pasted <- text
+	}
+
+	w.keyDown(keyEvent{code: "KeyA", keyCode: 65, key: "a"})
+	w.pasted(newPaste("pasted é"))
+
+	assert.Equal(t, []sentKey{{KeyA, Press, 0, "a"}}, receive(t, sent, 1))
+	select {
+	case text := <-pasted:
+		assert.Equal(t, "pasted é", text)
+	case <-time.After(time.Second):
+		t.Fatal("no paste")
+	}
+}
+
+func TestPasteTextLastsUntilTheClipboardIsWritten(t *testing.T) {
+	written := ""
+	write := js.FuncOf(func(this js.Value, args []js.Value) any {
+		written = args[0].String()
+		return nil
+	})
+	defer write.Release()
+	fake := js.Global().Get("Object").New()
+	fake.Set("writeText", write)
+	saved := clipboard
+	clipboard = fake
+	defer func() { clipboard = saved }()
+
+	p := newPaste("pasted é")
+	text, ok := p.Text()
+	assert.True(t, ok)
+	assert.Equal(t, "pasted é", text)
+	text, ok = p.Text()
+	assert.True(t, ok, "a second read gets the text too")
+	assert.Equal(t, "pasted é", text)
+
+	SetClipboardString("copied")
+	assert.Equal(t, "copied", written)
+	_, ok = p.Text()
+	assert.False(t, ok)
+	text, ok = newPaste("later").Text()
+	assert.True(t, ok)
+	assert.Equal(t, "later", text)
+}
+
+func TestSwapBuffersInAHiddenTabReturnsAtOnce(t *testing.T) {
+	hidden := js.Global().Get("Object").New()
+	hidden.Set("hidden", true)
+	saved := document
+	document = hidden
+	defer func() { document = saved }()
+
+	w := &Window{}
+	assert.NoError(t, w.SwapBuffers(), "no wait and no frame request, which would panic on a nil requestAnimationFrame")
+	assert.False(t, framePending.Load())
 }
 
 func TestSendKeyChanges(t *testing.T) {
-	type sent struct {
-		key    Key
-		action Action
-		mods   ModifierKey
-	}
-	var got []sent
+	var got []sentKey
 	w := &Window{}
-	w.keyCallback = func(_ *Window, key Key, _ int, action Action, mods ModifierKey) {
-		got = append(got, sent{key, action, mods})
+	w.keyCallback = func(_ *Window, key Key, _ int, action Action, mods ModifierKey, text string) {
+		got = append(got, sentKey{key, action, mods, text})
 	}
 
 	w.sendKeyChanges([]keyChange{{KeyLeftShift, Press}, {KeyLeftAlt, Release}}, ModShift)
 
-	assert.Equal(t, []sent{{KeyLeftShift, Press, ModShift}, {KeyLeftAlt, Release, ModShift}}, got)
+	assert.Equal(t, []sentKey{{KeyLeftShift, Press, ModShift, ""}, {KeyLeftAlt, Release, ModShift, ""}}, got)
 }
 
 func TestTypeText(t *testing.T) {
@@ -110,21 +268,4 @@ func TestTypeText(t *testing.T) {
 	w.typeText("é日\t\x7f😀\n")
 
 	assert.Equal(t, []rune{'é', '日', '😀'}, got)
-}
-
-func TestRecentPaste(t *testing.T) {
-	_, ok := recentPaste()
-	assert.False(t, ok)
-
-	setPasted("pasted é")
-	text, ok := recentPaste()
-	assert.True(t, ok)
-	assert.Equal(t, "pasted é", text)
-	text, ok = recentPaste()
-	assert.True(t, ok, "a second read gets the text too")
-	assert.Equal(t, "pasted é", text)
-
-	pasted.at = time.Now().Add(-pastedFor - time.Second)
-	_, ok = recentPaste()
-	assert.False(t, ok)
 }
