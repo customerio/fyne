@@ -6,6 +6,7 @@ import (
 	"context"
 	_ "image/png" // for the icon
 	"sync"
+	"syscall/js"
 	"time"
 
 	"fyne.io/fyne/v2"
@@ -16,6 +17,7 @@ import (
 	"fyne.io/fyne/v2/internal/driver/glfw/browser"
 	"fyne.io/fyne/v2/internal/painter/gl"
 	"fyne.io/fyne/v2/internal/scale"
+	"fyne.io/fyne/v2/internal/webfile"
 )
 
 type Cursor struct {
@@ -90,6 +92,7 @@ type window struct {
 
 	onClosed           func()
 	onCloseIntercepted func()
+	onDropped          func(pos fyne.Position, items []fyne.URI)
 
 	menuTogglePending       fyne.KeyName
 	menuDeactivationPending fyne.KeyName
@@ -117,7 +120,64 @@ func (w *window) CenterOnScreen() {
 }
 
 func (w *window) SetOnDropped(dropped func(pos fyne.Position, items []fyne.URI)) {
-	// FIXME: not implemented yet
+	w.onDropped = dropped
+}
+
+// filesDropped gives the files as URIs that storage reads, because a browser
+// shows a page no paths.
+func (w *window) filesDropped(_ *browser.Window, files js.Value) {
+	runOnMain(func() {
+		dropFiles(files.Length(), w.onDropped, func() []fyne.URI { return webfile.AddAll(files) }, func() fyne.Position {
+			w.ensurePositionProcessed()
+			return w.mousePos
+		})
+	})
+}
+
+// cursorEntered takes the hover off whatever the pointer left unless a drag
+// is running, because no mouse move follows the pointer out of the page.
+func (w *window) cursorEntered(_ *browser.Window, entered bool) {
+	if entered {
+		return
+	}
+	runOnMain(func() {
+		if w.mouseButton != 0 || w.mouseDragged != nil {
+			return
+		}
+		w.mousePosUpdateProcessed = true
+		w.mouseOut()
+	})
+}
+
+// pastedFilesPosition puts pasted files on the focused object, because a
+// paste goes to what has focus, or on the pointer when nothing has focus.
+func (w *window) pastedFilesPosition() fyne.Position {
+	obj, ok := w.canvas.Focused().(fyne.CanvasObject)
+	if !ok {
+		w.ensurePositionProcessed()
+		return w.mousePos
+	}
+	pos := w.driver.AbsolutePositionForObject(obj)
+	size := obj.Size()
+	return fyne.NewPos(pos.X+size.Width/2, pos.Y+size.Height/2)
+}
+
+// placeTextInputCaret puts the browser's input textarea on the focused
+// widget's text caret, so an IME opens its candidate window there.
+func (w *window) placeTextInputCaret() {
+	view := w.view()
+	if view == nil {
+		return
+	}
+	pos, size, ok := caretOf(w.canvas.Focused(), w.driver.AbsolutePositionForObject)
+	if !ok {
+		return
+	}
+	view.SetTextInputCaret(
+		float64(scale.ToScreenCoordinate(w.canvas, pos.X)),
+		float64(scale.ToScreenCoordinate(w.canvas, pos.Y)),
+		float64(scale.ToScreenCoordinate(w.canvas, size.Height)),
+	)
 }
 
 func (w *window) doCenterOnScreen() {
@@ -178,6 +238,7 @@ func (w *window) resized(_ *browser.Window, width, height int) {
 	runOnMain(func() {
 		w.canvas.scale = w.calculatedScale()
 		w.processResized(width, height)
+		w.placeTextInputCaret()
 	})
 }
 
@@ -249,6 +310,12 @@ func (w *window) mouseClicked(viewport *browser.Window, btn browser.MouseButton,
 		mouseAction := convertAction(action)
 
 		w.processMouseClicked(button, mouseAction, modifiers)
+		if mouseAction == release {
+			// The click may have moved or replaced what is under a pointer
+			// that has not moved, so the next frame finds what it hovers.
+			w.mousePosUpdateProcessed = false
+		}
+		w.placeTextInputCaret()
 	})
 }
 
@@ -261,6 +328,7 @@ func (w *window) mouseScrolled(viewport *browser.Window, xoff, yoff float64) {
 		}
 
 		w.processMouseScrolled(xoff, yoff)
+		w.placeTextInputCaret()
 	})
 }
 
@@ -486,6 +554,7 @@ func (w *window) keyPressed(viewport *browser.Window, key browser.Key, scancode 
 	keyASCII := convertASCII(key)
 
 	runOnMain(func() {
+		defer w.placeTextInputCaret()
 		if w.processKeyPressed(keyName, keyASCII, scancode, keyAction, keyDesktopModifier) {
 			return
 		}
@@ -495,9 +564,16 @@ func (w *window) keyPressed(viewport *browser.Window, key browser.Key, scancode 
 	})
 }
 
+// pasted delivers a paste of files as a drop when the window takes drops and
+// otherwise as a text paste, because Fyne's clipboard holds only text.
 func (w *window) pasted(_ *browser.Window, p browser.Paste) {
+	files := p.Files()
 	runOnMain(func() {
+		if dropFiles(files.Length(), w.onDropped, func() []fyne.URI { return webfile.AddAll(files) }, w.pastedFilesPosition) {
+			return
+		}
 		w.dispatchShortcut(&fyne.ShortcutPaste{Clipboard: pasteClipboard{paste: p}})
+		w.placeTextInputCaret()
 	})
 }
 
@@ -525,6 +601,7 @@ func desktopModifier(mods browser.ModifierKey) fyne.KeyModifier {
 func (w *window) charInput(viewport *browser.Window, char rune) {
 	runOnMain(func() {
 		w.processCharInput(char)
+		w.placeTextInputCaret()
 	})
 }
 
@@ -603,6 +680,16 @@ func (w *window) create() {
 	win.SetCharCallback(w.charInput)
 	win.SetPasteCallback(w.pasted)
 	win.SetFocusCallback(w.focused)
+	win.SetDropCallback(w.filesDropped)
+	win.SetCursorEnterCallback(w.cursorEntered)
+
+	onFocus := w.canvas.OnFocus
+	w.canvas.OnFocus = func(obj fyne.Focusable) {
+		if onFocus != nil {
+			onFocus(obj)
+		}
+		w.placeTextInputCaret()
+	}
 
 	w.canvas.detectedScale = w.detectScale()
 	w.canvas.scale = w.calculatedScale()

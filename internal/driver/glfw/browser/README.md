@@ -37,3 +37,17 @@ Changes from upstream:
   focused object and, when focus moved, speaks it through a visually hidden
   polite live region, at once after 250 ms of quiet and otherwise once focus
   has been still for 250 ms (`a11y_wasm.go`).
+- Files dragged over the page are taken, so the browser never opens one in
+  place of the app, and a drop goes to `SetDropCallback` as a JavaScript array
+  of Files, after the cursor callback gets the drop's position
+  (`drop_wasm.go`). A paste carries its files in `Paste.Files`.
+- `SetCursorEnterCallback` is implemented: it reports the pointer leaving the
+  page and coming back (`pointer_wasm.go`).
+- `SetTextInputCaret` moves the input textarea onto the app's text caret, so an
+  IME opens its candidate window there; the textarea does not wrap.
+- `isMac` reads the browser's platform through `internal/goos`.
+- `Destroy` removes the div holding the canvas and textarea, the live region,
+  and every document and window listener the window added
+  (`listeners_wasm.go`) before releasing their functions.
+- The input textarea's text is at least 16px, so iOS Safari does not zoom on
+  focus.

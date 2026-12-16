@@ -11,6 +11,7 @@ import (
 	"fyne.io/fyne/v2/driver/desktop"
 	"fyne.io/fyne/v2/internal/cache"
 	intWidget "fyne.io/fyne/v2/internal/widget"
+	"fyne.io/fyne/v2/layout"
 	"fyne.io/fyne/v2/test"
 	"fyne.io/fyne/v2/theme"
 )
@@ -23,6 +24,56 @@ func clickPrimary(e *Entry, ev *fyne.PointEvent) {
 	e.MouseDown(mouseEvent)
 	e.MouseUp(mouseEvent)
 	e.Tapped(ev) // in the glfw driver there is a double click delay before Tapped()
+}
+
+func TestEntry_CaretPositionFollowsTheCursor(t *testing.T) {
+	e := NewMultiLineEntry()
+	w := test.NewTempWindow(t, e)
+	w.Resize(fyne.NewSize(200, 120))
+	w.Canvas().Focus(e)
+
+	start, size := e.CaretPosition()
+	assert.Positive(t, size.Height)
+
+	test.Type(e, "hello")
+	typed, _ := e.CaretPosition()
+	assert.Greater(t, typed.X, start.X)
+	assert.Equal(t, start.Y, typed.Y)
+
+	d := fyne.CurrentApp().Driver()
+	cursor := d.AbsolutePositionForObject(e.cursorAnim.cursor)
+	assert.Equal(t, cursor.Subtract(d.AbsolutePositionForObject(e)), typed)
+
+	e.TypedKey(&fyne.KeyEvent{Name: fyne.KeyReturn})
+	below, _ := e.CaretPosition()
+	assert.Greater(t, below.Y, typed.Y)
+
+	test.Type(e, strings.Repeat("line\n", 30))
+	assert.Positive(t, e.scroller.Offset.Y, "the entry scrolled to keep its cursor visible")
+	scrolled, _ := e.CaretPosition()
+	cursor = d.AbsolutePositionForObject(e.cursorAnim.cursor)
+	assert.Equal(t, cursor.Subtract(d.AbsolutePositionForObject(e)), scrolled)
+}
+
+// BenchmarkEntry_CaretInDeepTree finds an entry's caret in the canvas, as the
+// web driver does after every key, with the entry 100 containers deep.
+func BenchmarkEntry_CaretInDeepTree(b *testing.B) {
+	e := NewMultiLineEntry()
+	var content fyne.CanvasObject = e
+	for i := 0; i < 100; i++ {
+		content = &fyne.Container{Layout: layout.NewVBoxLayout(), Objects: []fyne.CanvasObject{NewLabel("a"), NewLabel("b"), NewLabel("c"), content}}
+	}
+	w := test.NewTempWindow(b, content)
+	w.Resize(fyne.NewSize(400, 4000))
+	w.Canvas().Focus(e)
+	test.Type(e, "hello")
+	d := fyne.CurrentApp().Driver()
+
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		pos, _ := e.CaretPosition()
+		_ = d.AbsolutePositionForObject(e).Add(pos)
+	}
 }
 
 func TestEntry_Cursor(t *testing.T) {

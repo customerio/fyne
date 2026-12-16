@@ -56,6 +56,7 @@ var clipboardWrites atomic.Uint64
 type Paste struct {
 	text   string
 	writes uint64
+	files  js.Value
 }
 
 func newPaste(text string) Paste {
@@ -69,6 +70,15 @@ func (p Paste) Text() (string, bool) {
 		return "", false
 	}
 	return p.text, true
+}
+
+// Files returns the files the paste carried, as a JavaScript array, which is
+// empty for a paste of text.
+func (p Paste) Files() js.Value {
+	if p.files.IsUndefined() {
+		return arrayFrom(js.Undefined())
+	}
+	return p.files
 }
 
 // PasteCallback receives each paste event, so the app can dispatch its paste

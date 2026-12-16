@@ -3,12 +3,14 @@
 package browser
 
 import (
-	"strings"
+	"strconv"
 	"syscall/js"
 	"unicode/utf8"
+
+	"fyne.io/fyne/v2/internal/goos"
 )
 
-var isMac = strings.Contains(js.Global().Get("navigator").Get("platform").String(), "Mac")
+var isMac = goos.BrowserOnMac()
 
 var textInput js.Value
 
@@ -26,12 +28,13 @@ func (w *Window) addTextInput(newJsFuncFrom func(func(js.Value, []js.Value) any)
 		"autocomplete":   off,
 		"autocorrect":    off,
 		"spellcheck":     "false",
+		"wrap":           off,
 	} {
 		input.Call("setAttribute", name, value)
 	}
 	input.Set("style", "position: fixed; left: 0; bottom: 0; width: 1px; height: 1px; "+
 		"padding: 0; border: 0; margin: 0; opacity: 0; resize: none; overflow: hidden; "+
-		"pointer-events: none; font-size: 16px;")
+		"white-space: pre; pointer-events: none; font-size: 16px;")
 	w.app.Call("appendChild", input)
 	textInput = input
 
@@ -65,7 +68,9 @@ func (w *Window) addTextInput(newJsFuncFrom func(func(js.Value, []js.Value) any)
 		if data.IsNull() || data.IsUndefined() {
 			return nil
 		}
-		w.pasted(newPaste(data.Call("getData", "text/plain").String()))
+		p := newPaste(data.Call("getData", "text/plain").String())
+		p.files = arrayFrom(data.Get("files"))
+		w.pasted(p)
 		return nil
 	})
 	document.Call("addEventListener", "paste", onPaste)
@@ -171,4 +176,51 @@ func isPasteChord(keyCode int, mods ModifierKey, mac bool) bool {
 		return mods == ModShift
 	}
 	return false
+}
+
+// minFontSize keeps the textarea's text at 16px or more, so iOS Safari does
+// not zoom the page when the textarea takes focus.
+const minFontSize = 16
+
+// caret is where the input textarea sits, in CSS pixels.
+type caret struct {
+	left, top, height float64
+}
+
+// cssCaret converts a caret in framebuffer pixels to CSS pixels, at least one
+// pixel tall so the textarea keeps a line.
+func cssCaret(x, y, height, devicePixelRatio float64) caret {
+	if devicePixelRatio <= 0 {
+		devicePixelRatio = 1
+	}
+	return caret{
+		left:   x / devicePixelRatio,
+		top:    y / devicePixelRatio,
+		height: max(height/devicePixelRatio, 1),
+	}
+}
+
+// SetTextInputCaret moves the input textarea onto the app's text caret, given
+// in framebuffer pixels, and sizes its text to the caret's line, so an IME
+// opens its candidate window beside the caret.
+func (w *Window) SetTextInputCaret(x, y, height float64) {
+	if textInput.IsUndefined() {
+		return
+	}
+	c := cssCaret(x, y, height, w.devicePixelRatio)
+	if c == w.caret {
+		return
+	}
+	w.caret = c
+
+	style := textInput.Get("style")
+	set := func(name string, px float64) {
+		style.Call("setProperty", name, strconv.FormatFloat(px, 'f', 2, 64)+"px")
+	}
+	style.Call("setProperty", "bottom", "auto")
+	set("left", c.left)
+	set("top", c.top)
+	set("height", c.height)
+	set("font-size", max(c.height, minFontSize))
+	set("line-height", c.height)
 }

@@ -123,12 +123,12 @@ func CreateWindow(_, _ int, title string, monitor *Monitor, share *Window) (*Win
 		return function
 	}
 
-	addGlobalEventListener := js.Global().Get("addEventListener").Call("bind", js.Global())
+	addGlobalEventListener := w.eventTarget(js.Global())
 
 	// The focus callbacks run in a goroutine like every other input callback,
 	// because Fyne's handler waits on its main loop, which can be parked in
 	// SwapBuffers waiting for a frame that this JS callback would hold back.
-	addGlobalEventListener.Invoke("focus", newJsFuncFrom(func(this js.Value, args []js.Value) any {
+	addGlobalEventListener.add("focus", newJsFuncFrom(func(this js.Value, args []js.Value) any {
 		FocusTextInput()
 		if w.focusCallback != nil {
 			go w.focusCallback(w, true)
@@ -136,14 +136,14 @@ func CreateWindow(_, _ int, title string, monitor *Monitor, share *Window) (*Win
 		return nil
 	}))
 
-	addGlobalEventListener.Invoke("blur", newJsFuncFrom(func(this js.Value, args []js.Value) any {
+	addGlobalEventListener.add("blur", newJsFuncFrom(func(this js.Value, args []js.Value) any {
 		if w.focusCallback != nil {
 			go w.focusCallback(w, false)
 		}
 		return nil
 	}))
 
-	addGlobalEventListener.Invoke("resize", newJsFuncFrom(func(this js.Value, args []js.Value) any {
+	addGlobalEventListener.add("resize", newJsFuncFrom(func(this js.Value, args []js.Value) any {
 		// HACK: Go fullscreen?
 		w.devicePixelRatio = js.Global().Get("devicePixelRatio").Float()
 		widthScaled, heightScaled := w.GetSize()
@@ -162,9 +162,9 @@ func CreateWindow(_, _ int, title string, monitor *Monitor, share *Window) (*Win
 		return nil
 	}))
 
-	addDocumentEventListener := document.Get("addEventListener").Call("bind", document)
+	addDocumentEventListener := w.eventTarget(document)
 
-	addDocumentEventListener.Invoke("keydown", newJsFuncFrom(func(this js.Value, args []js.Value) any {
+	addDocumentEventListener.add("keydown", newJsFuncFrom(func(this js.Value, args []js.Value) any {
 		ke := args[0]
 		w.goFullscreenIfRequested()
 
@@ -173,7 +173,7 @@ func CreateWindow(_, _ int, title string, monitor *Monitor, share *Window) (*Win
 		}
 		return nil
 	}))
-	addDocumentEventListener.Invoke("keyup", newJsFuncFrom(func(this js.Value, args []js.Value) any {
+	addDocumentEventListener.add("keyup", newJsFuncFrom(func(this js.Value, args []js.Value) any {
 		ke := args[0]
 		w.goFullscreenIfRequested()
 
@@ -181,7 +181,7 @@ func CreateWindow(_, _ int, title string, monitor *Monitor, share *Window) (*Win
 		ke.Call("preventDefault")
 		return nil
 	}))
-	addDocumentEventListener.Invoke("mousedown", newJsFuncFrom(func(this js.Value, args []js.Value) any {
+	addDocumentEventListener.add("mousedown", newJsFuncFrom(func(this js.Value, args []js.Value) any {
 		me := args[0]
 		w.goFullscreenIfRequested()
 
@@ -201,7 +201,7 @@ func CreateWindow(_, _ int, title string, monitor *Monitor, share *Window) (*Win
 		me.Call("preventDefault")
 		return nil
 	}))
-	addDocumentEventListener.Invoke("mouseup", newJsFuncFrom(func(this js.Value, args []js.Value) any {
+	addDocumentEventListener.add("mouseup", newJsFuncFrom(func(this js.Value, args []js.Value) any {
 		me := args[0]
 		w.goFullscreenIfRequested()
 
@@ -218,13 +218,13 @@ func CreateWindow(_, _ int, title string, monitor *Monitor, share *Window) (*Win
 		me.Call("preventDefault")
 		return nil
 	}))
-	addDocumentEventListener.Invoke("contextmenu", newJsFuncFrom(func(this js.Value, args []js.Value) any {
+	addDocumentEventListener.add("contextmenu", newJsFuncFrom(func(this js.Value, args []js.Value) any {
 		me := args[0]
 		me.Call("preventDefault")
 		return nil
 	}))
 
-	addDocumentEventListener.Invoke("mousemove", newJsFuncFrom(func(this js.Value, args []js.Value) any {
+	addDocumentEventListener.add("mousemove", newJsFuncFrom(func(this js.Value, args []js.Value) any {
 		me := args[0]
 		var movementX, movementY float64
 		if !w.missing.pointerLock {
@@ -247,7 +247,7 @@ func CreateWindow(_, _ int, title string, monitor *Monitor, share *Window) (*Win
 		me.Call("preventDefault")
 		return nil
 	}))
-	addDocumentEventListener.Invoke("wheel", newJsFuncFrom(func(this js.Value, args []js.Value) any {
+	addDocumentEventListener.add("wheel", newJsFuncFrom(func(this js.Value, args []js.Value) any {
 		we := args[0]
 
 		deltaX := we.Get("deltaX").Float()
@@ -304,7 +304,7 @@ func CreateWindow(_, _ int, title string, monitor *Monitor, share *Window) (*Win
 		document.AddEventListener("touchmove", false, touchHandler)
 		document.AddEventListener("touchend", false, touchHandler)*/
 
-	addDocumentEventListener.Invoke("beforeUnload", newJsFuncFrom(func(this js.Value, args []js.Value) any {
+	addDocumentEventListener.add("beforeUnload", newJsFuncFrom(func(this js.Value, args []js.Value) any {
 		if w.closeCallback != nil {
 			w.closeCallback(w)
 		}
@@ -313,6 +313,8 @@ func CreateWindow(_, _ int, title string, monitor *Monitor, share *Window) (*Win
 
 	w.addTextInput(newJsFuncFrom)
 	w.addLiveRegion()
+	w.addDropTarget(newJsFuncFrom)
+	w.addPointerLeave(newJsFuncFrom)
 
 	// Request first animation frame.
 	w.requestAnimationFrame = js.Global().Get("requestAnimationFrame").Call("bind", js.Global())
@@ -374,6 +376,12 @@ type Window struct {
 
 	announcer        *announcer
 	removeLiveRegion func()
+
+	removeListeners     []func()
+	dropCallback        DropCallback
+	cursorEnterCallback CursorEnterCallback
+	pointerOutside      bool
+	caret               caret
 }
 
 func (w *Window) SetPos(xpos, ypos int) {
@@ -1040,6 +1048,7 @@ func (w *Window) Destroy() {
 
 	w.removeTextInput()
 	w.removeLiveRegion()
+	w.removeEventListeners()
 	w.events.close()
 	for _, free := range w.eventHandlerCleanups {
 		free()
@@ -1075,10 +1084,9 @@ func (w *Window) SetSizeCallback(cbfun SizeCallback) (previous SizeCallback) {
 type CursorEnterCallback func(w *Window, entered bool)
 
 func (w *Window) SetCursorEnterCallback(cbfun CursorEnterCallback) (previous CursorEnterCallback) {
-	// TODO: Implement.
-
-	// TODO: Handle previous.
-	return nil
+	previous = w.cursorEnterCallback
+	w.cursorEnterCallback = cbfun
+	return previous
 }
 
 type CharModsCallback func(w *Window, char rune, mods ModifierKey)
@@ -1111,15 +1119,6 @@ type IconifyCallback func(w *Window, iconified bool)
 
 func (w *Window) SetIconifyCallback(cbfun IconifyCallback) (previous IconifyCallback) {
 	// TODO: Implement.
-
-	// TODO: Handle previous.
-	return nil
-}
-
-type DropCallback func(w *Window, names []string)
-
-func (w *Window) SetDropCallback(cbfun DropCallback) (previous DropCallback) {
-	// TODO: Implement. Can use HTML5 file drag and drop API?
 
 	// TODO: Handle previous.
 	return nil
