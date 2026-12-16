@@ -10,12 +10,13 @@ import (
 	"fyne.io/fyne/v2/theme"
 )
 
-func TestLookupFacesWithoutAFallbackUsesTheThemeFont(t *testing.T) {
-	faces := lookupFaces(theme.DefaultTextMonospaceFont(), nil, nil, fontscan.SansSerif, fyne.TextStyle{})
+func TestLookupFacesLeavesOutAFontThatDoesNotParse(t *testing.T) {
+	broken := &fyne.StaticResource{StaticName: "broken.ttf", StaticContent: []byte("not a font")}
+	faces := lookupFaces(theme.DefaultTextMonospaceFont(), broken, []fyne.Resource{broken}, fontscan.SansSerif, fyne.TextStyle{})
 
-	assert.NotNil(t, faces.faces[0])
-	assert.Equal(t, loadMeasureFont(theme.DefaultTextMonospaceFont()).Font, faces.faces[0].Font)
+	assert.Same(t, loadMeasureFont(theme.DefaultTextMonospaceFont()).Font, faces.faces[0].Font)
 	for _, face := range faces.faces {
 		assert.NotNil(t, face)
 	}
+	assert.Equal(t, len(faces.faces), faces.fixed)
 }

@@ -1,4 +1,4 @@
-//go:build !no_emoji && !js
+//go:build !no_emoji && !wasm && !test_web_driver
 
 package theme
 
@@ -11,7 +11,7 @@ import (
 //go:embed font/EmojiOneColor.otf
 var emojiFontData []byte
 
-var emoji fyne.Resource = &fyne.StaticResource{
+var bundledEmoji fyne.Resource = &fyne.StaticResource{
 	StaticName:    "EmojiOneColor.otf",
 	StaticContent: emojiFontData,
 }

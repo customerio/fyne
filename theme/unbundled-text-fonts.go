@@ -2,7 +2,10 @@
 
 package theme
 
-import "fyne.io/fyne/v2"
-
-// The default text fonts are left out under no_default_text_fonts, so an app whose theme brings its own fonts is smaller.
-var regular, bold, italic, bolditalic fyne.Resource
+// The default text fonts are the monospace font under no_default_text_fonts, so an app whose theme brings its own fonts is smaller and any theme that asks for them still gets a font.
+var (
+	regular    = monospace
+	bold       = monospace
+	italic     = monospace
+	bolditalic = monospace
+)

@@ -12,13 +12,13 @@ import (
 )
 
 func TestTheDefaultThemeDrawsTextInMonospaceWithoutTheTextFonts(t *testing.T) {
-	assert.Nil(t, theme.DefaultTextFont())
-	assert.Nil(t, theme.DefaultTextBoldFont())
-	assert.Nil(t, theme.DefaultTextItalicFont())
-	assert.Nil(t, theme.DefaultTextBoldItalicFont())
+	mono := theme.DefaultTextMonospaceFont()
+	assert.Equal(t, mono, theme.DefaultTextFont())
+	assert.Equal(t, mono, theme.DefaultTextBoldFont())
+	assert.Equal(t, mono, theme.DefaultTextItalicFont())
+	assert.Equal(t, mono, theme.DefaultTextBoldItalicFont())
 
 	th := theme.DefaultTheme()
-	mono := theme.DefaultTextMonospaceFont()
 	assert.Equal(t, mono, th.Font(fyne.TextStyle{}))
 	assert.Equal(t, mono, th.Font(fyne.TextStyle{Bold: true}))
 	assert.Equal(t, mono, th.Font(fyne.TextStyle{Italic: true}))

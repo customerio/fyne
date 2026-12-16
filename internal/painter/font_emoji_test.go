@@ -11,15 +11,15 @@ import (
 	"fyne.io/fyne/v2/theme"
 )
 
-func TestSetEmojiFontReplacesTheCachedFaces(t *testing.T) {
+func TestSetDefaultEmojiFontReplacesTheCachedFaces(t *testing.T) {
 	test.NewTempApp(t)
 	original := theme.DefaultEmojiFont()
-	t.Cleanup(func() { theme.SetEmojiFont(original) })
+	t.Cleanup(func() { theme.SetDefaultEmojiFont(original) })
 
-	theme.SetEmojiFont(nil)
+	theme.SetDefaultEmojiFont(nil)
 	before := painter.CachedFontFace(fyne.TextStyle{}, nil, nil)
 	assert.Same(t, before, painter.CachedFontFace(fyne.TextStyle{}, nil, nil))
 
-	theme.SetEmojiFont(theme.DefaultSymbolFont())
+	withEmojiFont(t)
 	assert.NotSame(t, before, painter.CachedFontFace(fyne.TextStyle{}, nil, nil))
 }

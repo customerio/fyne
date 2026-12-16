@@ -87,7 +87,7 @@ func TestWalkStringSharedLineAscent(t *testing.T) {
 // A keycap is three runes - "0️⃣" is 0030 FE0F 20E3 - make sure we render as 1 emoji.
 func TestWalkStringKeycapSequences(t *testing.T) {
 	text := loadMeasureFont(theme.DefaultTextFont())
-	emoji := loadMeasureFont(theme.DefaultEmojiFont())
+	emoji := loadMeasureFont(emojiFixture(t))
 	if text == nil || emoji == nil {
 		t.Fatal("failed to load bundled fonts for test")
 	}
@@ -119,7 +119,7 @@ func TestWalkStringKeycapSequences(t *testing.T) {
 // not drag its neighbors along with it.
 func TestWalkStringKeycapInText(t *testing.T) {
 	text := loadMeasureFont(theme.DefaultTextFont())
-	emoji := loadMeasureFont(theme.DefaultEmojiFont())
+	emoji := loadMeasureFont(emojiFixture(t))
 	if text == nil || emoji == nil {
 		t.Fatal("failed to load bundled fonts for test")
 	}
@@ -479,7 +479,7 @@ func TestWalkStringKeycapInText(t *testing.T) {
 // sequence the colour font draws as one glyph.
 func TestWalkStringKeepsJoinedEmojiWhole(t *testing.T) {
 	text := loadMeasureFont(theme.DefaultTextMonospaceFont())
-	emoji := loadMeasureFont(theme.DefaultEmojiFont())
+	emoji := loadMeasureFont(emojiFixture(t))
 	faces := &dynamicFontMap{family: "sans-serif", faces: []*font.Face{text, emoji}, fixed: 2}
 
 	for name, s := range map[string]string{

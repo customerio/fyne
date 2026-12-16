@@ -103,20 +103,6 @@ func (t *builtinTheme) initFonts() {
 	if font != "" {
 		t.symbol = loadCustomFont(font, fontVariantRegular, symbol)
 	}
-
-	// A build with no_default_text_fonts has no text fonts, so text falls back to the monospace font, which covers the same scripts.
-	if t.regular == nil {
-		t.regular = t.monospace
-	}
-	if t.bold == nil {
-		t.bold = t.regular
-	}
-	if t.italic == nil {
-		t.italic = t.regular
-	}
-	if t.boldItalic == nil {
-		t.boldItalic = t.bold
-	}
 }
 
 func (t *builtinTheme) Color(n fyne.ThemeColorName, v fyne.ThemeVariant) color.Color {

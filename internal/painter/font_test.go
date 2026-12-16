@@ -42,7 +42,15 @@ func TestCachedFontFace(t *testing.T) {
 	assert.True(t, symbol.MinSize().Width > 10)
 }
 
+// skipWithoutTextFonts skips a test whose images or widths were taken in NotoSans, because a build without it draws in the monospace font.
+func skipWithoutTextFonts(t *testing.T) {
+	if !textFontsBundled {
+		t.Skip("NotoSans is left out by no_default_text_fonts")
+	}
+}
+
 func TestDrawString(t *testing.T) {
+	skipWithoutTextFonts(t)
 	for name, tt := range map[string]struct {
 		color    color.Color
 		style    fyne.TextStyle
@@ -133,6 +141,7 @@ func TestDrawStringOffset(t *testing.T) {
 }
 
 func TestMeasureString(t *testing.T) {
+	skipWithoutTextFonts(t)
 	for name, tt := range map[string]struct {
 		style    fyne.TextStyle
 		size     float32

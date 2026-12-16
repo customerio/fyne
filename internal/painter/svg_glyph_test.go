@@ -27,17 +27,15 @@ func inkBounds(img *image.NRGBA) image.Rectangle {
 	return out
 }
 
-// withEmojiFont sets the emoji font from the theme's source when the build has none, because a web build starts without it.
+// withEmojiFont sets the emoji font from the theme's source, because a web build has none until an app sets one.
 func withEmojiFont(t *testing.T) {
-	if theme.DefaultEmojiFont() != nil {
-		return
-	}
 	data, err := os.ReadFile("../../theme/font/EmojiOneColor.otf")
 	if err != nil {
 		t.Fatal(err)
 	}
-	theme.SetEmojiFont(&fyne.StaticResource{StaticName: "EmojiOneColor.otf", StaticContent: data})
-	t.Cleanup(func() { theme.SetEmojiFont(nil) })
+	original := theme.DefaultEmojiFont()
+	theme.SetDefaultEmojiFont(&fyne.StaticResource{StaticName: "EmojiOneColor.otf", StaticContent: data})
+	t.Cleanup(func() { theme.SetDefaultEmojiFont(original) })
 }
 
 func TestDrawString_SVGEmojiFillsTheLine(t *testing.T) {

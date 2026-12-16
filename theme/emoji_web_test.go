@@ -1,4 +1,4 @@
-//go:build js
+//go:build wasm || test_web_driver
 
 package theme_test
 

@@ -93,13 +93,10 @@ func lookupRuneFont(r rune, family string, aspect font.Aspect) *font.Face {
 }
 
 func lookupFaces(t, fallback fyne.Resource, additional []fyne.Resource, family string, style fyne.TextStyle) (faces *dynamicFontMap) {
-	f1 := loadMeasureFont(t)
-	// The fallback is nil in a build with no_default_text_fonts, so the theme's font stands alone.
-	if t == fallback || fallback == nil {
-		faces = &dynamicFontMap{family: family, faces: []*font.Face{f1}}
-	} else {
-		f2 := loadMeasureFont(fallback)
-		faces = &dynamicFontMap{family: family, faces: []*font.Face{f1, f2}}
+	faces = &dynamicFontMap{family: family}
+	faces.addFace(loadMeasureFont(t))
+	if t != fallback {
+		faces.addFace(loadMeasureFont(fallback))
 	}
 
 	aspect := font.Aspect{Style: font.StyleNormal}
@@ -178,14 +175,12 @@ func CachedFontFace(style fyne.TextStyle, source fyne.Resource, o fyne.CanvasObj
 		case style.Symbol:
 			th := theme.SymbolFont()
 			fallback := theme.DefaultSymbolFont()
-			f1 := loadMeasureFont(th)
-
-			if th == fallback {
-				faces = &dynamicFontMap{family: fontscan.SansSerif, faces: []*font.Face{f1}, fixed: 1}
-			} else {
-				f2 := loadMeasureFont(fallback)
-				faces = &dynamicFontMap{family: fontscan.SansSerif, faces: []*font.Face{f1, f2}, fixed: 2}
+			faces = &dynamicFontMap{family: fontscan.SansSerif}
+			faces.addFace(loadMeasureFont(th))
+			if th != fallback {
+				faces.addFace(loadMeasureFont(fallback))
 			}
+			faces.fixed = len(faces.faces)
 		default:
 			faces = lookupFaces(font1, theme.DefaultTextFont(), fallbacks, fontscan.SansSerif, style)
 		}
@@ -896,5 +891,9 @@ func (d *dynamicFontMap) pinCJK(text []rune) shaping.Fontmap {
 }
 
 func (d *dynamicFontMap) addFace(f *font.Face) {
+	// A font that failed to parse is nil, so it is left out rather than breaking every lookup after it.
+	if f == nil {
+		return
+	}
 	d.faces = append(d.faces, f)
 }

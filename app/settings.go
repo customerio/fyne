@@ -8,6 +8,8 @@ import (
 	"fyne.io/fyne/v2/internal/app"
 	"fyne.io/fyne/v2/internal/async"
 	"fyne.io/fyne/v2/internal/build"
+	intcache "fyne.io/fyne/v2/internal/cache"
+	"fyne.io/fyne/v2/internal/painter"
 	"fyne.io/fyne/v2/theme"
 )
 
@@ -106,8 +108,13 @@ func (s *settings) AddListener(listener func(fyne.Settings)) {
 	s.listeners = append(s.listeners, listener)
 }
 
-// RefreshFonts applies the settings again, so the driver clears its font caches and draws every window again.
+// The theme package finds RefreshFonts through this interface, so a renamed method fails to build here.
+var _ interface{ RefreshFonts() } = (*settings)(nil)
+
+// RefreshFonts clears the font and metric caches and applies the settings again, so a call before the driver's loop starts, when it has no listener yet, still takes effect.
 func (s *settings) RefreshFonts() {
+	painter.ClearFontCache()
+	intcache.ResetThemeCaches()
 	s.apply()
 }
 
