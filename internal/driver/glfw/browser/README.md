@@ -51,3 +51,11 @@ Changes from upstream:
   (`listeners_wasm.go`) before releasing their functions.
 - The input textarea's text is at least 16px, so iOS Safari does not zoom on
   focus.
+- The div holding the canvas and textarea also holds a mirror of the canvas's
+  accessible objects (`mirror_wasm.go`), one transparent, unselectable element
+  per object at its bounds, with its text placed, aligned and sized where the
+  canvas draws it, which `SetMirror` keeps in step by a diff that writes only
+  the properties that changed.
+- An assistive technology's click or focus on a mirror element goes to
+  `SetMirrorHandlers`' functions through listeners in `listeners_wasm.go`, and
+  mousedown and mouseup on one are not sent as mouse buttons.

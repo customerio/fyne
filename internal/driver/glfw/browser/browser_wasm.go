@@ -183,6 +183,9 @@ func CreateWindow(_, _ int, title string, monitor *Monitor, share *Window) (*Win
 	}))
 	addDocumentEventListener.add("mousedown", newJsFuncFrom(func(this js.Value, args []js.Value) any {
 		me := args[0]
+		if w.inMirror(me.Get("target")) {
+			return nil // an assistive technology's click, which the mirror handles
+		}
 		w.goFullscreenIfRequested()
 
 		button := me.Get("button").Int()
@@ -203,6 +206,9 @@ func CreateWindow(_, _ int, title string, monitor *Monitor, share *Window) (*Win
 	}))
 	addDocumentEventListener.add("mouseup", newJsFuncFrom(func(this js.Value, args []js.Value) any {
 		me := args[0]
+		if w.inMirror(me.Get("target")) {
+			return nil
+		}
 		w.goFullscreenIfRequested()
 
 		button := me.Get("button").Int()
@@ -315,6 +321,7 @@ func CreateWindow(_, _ int, title string, monitor *Monitor, share *Window) (*Win
 	w.addLiveRegion()
 	w.addDropTarget(newJsFuncFrom)
 	w.addPointerLeave(newJsFuncFrom)
+	w.addMirror(newJsFuncFrom)
 
 	// Request first animation frame.
 	w.requestAnimationFrame = js.Global().Get("requestAnimationFrame").Call("bind", js.Global())
@@ -382,6 +389,10 @@ type Window struct {
 	cursorEnterCallback CursorEnterCallback
 	pointerOutside      bool
 	caret               caret
+
+	mirror                      *mirror
+	mirrorRoot                  js.Value
+	mirrorFocus, mirrorActivate func(key any)
 }
 
 func (w *Window) SetPos(xpos, ypos int) {
