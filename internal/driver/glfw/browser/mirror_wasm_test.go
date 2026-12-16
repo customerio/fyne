@@ -191,8 +191,10 @@ func TestMirror_PlacesTextWhereItIsDrawn(t *testing.T) {
 	dom := newFakeDOM()
 	m := newMirror(dom)
 	o := &object{"Centred"}
-	n := MirrorNode{Key: o, Role: "text", Label: "Centred", Width: 200, Height: 60,
-		Text: MirrorText{X: 60, Y: 10, Width: 120, FontSize: 28, LineHeight: 40, Align: "center"}}
+	n := MirrorNode{
+		Key: o, Role: "text", Label: "Centred", Width: 200, Height: 60,
+		Text: MirrorText{X: 60, Y: 10, Width: 120, FontSize: 28, LineHeight: 40, Align: "center"},
+	}
 	m.update([]MirrorNode{n}, 2)
 	style := dom.elements[dom.order[0]].style
 
@@ -227,8 +229,10 @@ func TestMirror_MovingWritesOnlyWhatChanged(t *testing.T) {
 	dom := newFakeDOM()
 	m := newMirror(dom)
 	o := &object{"x"}
-	n := MirrorNode{Key: o, Role: "text", Label: "x", Width: 100, Height: 20,
-		Text: MirrorText{X: 4, Width: 90, FontSize: 14, LineHeight: 20, Align: "start"}}
+	n := MirrorNode{
+		Key: o, Role: "text", Label: "x", Width: 100, Height: 20,
+		Text: MirrorText{X: 4, Width: 90, FontSize: 14, LineHeight: 20, Align: "start"},
+	}
 	m.update([]MirrorNode{n}, 1)
 	dom.ops = 0
 
