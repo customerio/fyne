@@ -183,6 +183,22 @@ func (w *window) placeTextInputCaret() {
 	)
 }
 
+// placeTextInputCaretAfterPaint runs before the frame wait, so a composition
+// starting during the wait opens at the caret just painted, and leaves an open
+// composition alone, because WebKit may commit or cancel it when it moves.
+func (w *window) placeTextInputCaretAfterPaint() {
+	if view := w.view(); view == nil || view.Composing() {
+		return
+	}
+	w.placeTextInputCaret()
+}
+
+// compositionStarted re-places the textarea because an IME's keydown is left
+// to the browser, so no key handler moved it after the caret last moved.
+func (w *window) compositionStarted(_ *browser.Window) {
+	runOnMain(w.placeTextInputCaret)
+}
+
 func (w *window) doCenterOnScreen() {
 	// FIXME: no meaning for defining center on screen in WebGL
 }
@@ -682,6 +698,7 @@ func (w *window) create() {
 	win.SetKeyCallback(w.keyPressed)
 	win.SetCharCallback(w.charInput)
 	win.SetPasteCallback(w.pasted)
+	win.SetCompositionStartCallback(w.compositionStarted)
 	win.SetFocusCallback(w.focused)
 	win.SetDropCallback(w.filesDropped)
 	win.SetCursorEnterCallback(w.cursorEntered)

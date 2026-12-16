@@ -129,7 +129,7 @@ func CreateWindow(_, _ int, title string, monitor *Monitor, share *Window) (*Win
 	// because Fyne's handler waits on its main loop, which can be parked in
 	// SwapBuffers waiting for a frame that this JS callback would hold back.
 	addGlobalEventListener.add("focus", newJsFuncFrom(func(this js.Value, args []js.Value) any {
-		FocusTextInput()
+		w.FocusTextInput()
 		if w.focusCallback != nil {
 			go w.focusCallback(w, true)
 		}
@@ -195,7 +195,7 @@ func CreateWindow(_, _ int, title string, monitor *Monitor, share *Window) (*Win
 
 		// Preventing the default below leaves focus where it was, so the input
 		// textarea takes it back here.
-		FocusTextInput()
+		w.FocusTextInput()
 		w.mouseButton[button] = Press
 		if w.mouseButtonCallback != nil {
 			go w.mouseButtonCallback(w, MouseButton(button), Press, 0)
@@ -380,6 +380,10 @@ type Window struct {
 	skippedKeys     map[string]bool
 	pasteCallback   PasteCallback
 	removeTextInput func()
+
+	textInput                js.Value
+	composing                atomic.Bool
+	compositionStartCallback CompositionStartCallback
 
 	announcer        *announcer
 	removeLiveRegion func()

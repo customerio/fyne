@@ -212,6 +212,7 @@ func (*gLDriver) repaintWindow(w *window) bool {
 
 	updateGLContext(w)
 	canvas.paint(canvas.Size())
+	w.placeTextInputCaretAfterPaint()
 
 	view := w.viewport
 	visible := w.visible

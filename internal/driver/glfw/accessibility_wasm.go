@@ -140,7 +140,7 @@ func (w *window) activateMirrored(key any) {
 			t.Tapped(&fyne.PointEvent{Position: at, AbsolutePosition: n.Origin.Add(at)})
 		}
 		w.mirrorActing = false
-		handleKeyboard(w.canvas.Focused())
+		handleKeyboard(w.view(), w.canvas.Focused())
 	})
 }
 

@@ -41,25 +41,34 @@ func (*glDevice) SystemScaleForWindow(w fyne.Window) float32 {
 	return float32(js.Global().Get("devicePixelRatio").Float())
 }
 
-func (*glDevice) hideVirtualKeyboard() {
-	browser.BlurTextInput()
+func (*glDevice) hideVirtualKeyboard(view *browser.Window) {
+	view.BlurTextInput()
 }
 
-func (*glDevice) showVirtualKeyboard() {
-	browser.FocusTextInput()
+func (*glDevice) showVirtualKeyboard(view *browser.Window) {
+	view.FocusTextInput()
 }
 
 func connectKeyboard(c *glCanvas) {
 	c.OnFocus = func(obj fyne.Focusable) {
 		if !updateCanvasAccessibility(c) {
-			handleKeyboard(obj)
+			handleKeyboard(canvasView(c), obj)
 		}
 	}
 	c.OnUnfocus = func() {
 		if !updateCanvasAccessibility(c) {
-			hideVirtualKeyboard()
+			hideVirtualKeyboard(canvasView(c))
 		}
 	}
+}
+
+// canvasView returns the browser window showing c, so the keyboard opens on
+// that window's textarea.
+func canvasView(c *glCanvas) *browser.Window {
+	if w, ok := c.context.(*window); ok {
+		return w.view()
+	}
+	return nil
 }
 
 // updateCanvasAccessibility reports whether the mirror is acting for an
