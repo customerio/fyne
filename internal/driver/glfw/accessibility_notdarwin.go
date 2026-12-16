@@ -1,4 +1,4 @@
-//go:build !accessibility || (!darwin && !windows)
+//go:build !wasm && (!accessibility || (!darwin && !windows))
 
 package glfw
 

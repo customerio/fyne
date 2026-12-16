@@ -60,6 +60,10 @@ type window struct {
 	icon     fyne.Resource
 	mainmenu *fyne.MainMenu
 
+	announcedFocus fyne.Focusable
+	focusName      string
+	focusSpeech    string
+
 	master                          bool
 	fullScreen, fullScreenSecondary bool
 	centered, visible               bool

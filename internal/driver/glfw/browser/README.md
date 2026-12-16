@@ -32,3 +32,8 @@ Changes from upstream:
 - `SwapBuffers` returns at once in a hidden tab.
 - `Destroy` removes the textarea and the paste listener before releasing their
   functions.
+- The canvas and the textarea sit in a div with `role="application"` named by
+  the window title, when it has one. `SetFocus` names the textarea after the
+  focused object and, when focus moved, speaks it through a visually hidden
+  polite live region, at once after 250 ms of quiet and otherwise once focus
+  has been still for 250 ms (`a11y_wasm.go`).
