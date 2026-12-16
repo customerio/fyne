@@ -186,6 +186,57 @@ func TestKeyEventsKeepTheirOrderWhileTheMainLoopIsParked(t *testing.T) {
 	assert.Equal(t, []sentKey{{KeyA, Press, 0, "a"}, {KeyB, Press, 0, "b"}}, receive(t, sent, 2))
 }
 
+func TestCompositionStartIsQueuedAfterEarlierKeys(t *testing.T) {
+	w, sent := recordingWindow(t)
+	keys := 0
+	record := w.keyCallback
+	w.keyCallback = func(win *Window, key Key, scancode int, action Action, mods ModifierKey, text string) {
+		keys++
+		record(win, key, scancode, action, mods, text)
+	}
+	started := make(chan int, 1)
+	w.SetCompositionStartCallback(func(*Window) { started <- keys })
+
+	w.keyDown(keyEvent{code: "KeyA", keyCode: 65, key: "a"})
+	assert.False(t, w.keyDown(keyEvent{code: "KeyK", keyCode: 229, key: "Process", composing: true}), "an IME's key is left to the browser")
+	w.compositionStarted()
+
+	assert.Equal(t, []sentKey{{KeyA, Press, 0, "a"}}, receive(t, sent, 1))
+	select {
+	case n := <-started:
+		assert.Equal(t, 1, n, "the composition starts after the key before it")
+	case <-time.After(time.Second):
+		t.Fatal("no composition start")
+	}
+}
+
+func TestCompositionStartWithNoCallbackDoesNothing(t *testing.T) {
+	w, sent := recordingWindow(t)
+	w.compositionStarted()
+	w.keyDown(keyEvent{code: "KeyA", keyCode: 65, key: "a"})
+
+	assert.Equal(t, []sentKey{{KeyA, Press, 0, "a"}}, receive(t, sent, 1), "the queue runs on past it")
+}
+
+func TestComposingLastsFromCompositionStartToEnd(t *testing.T) {
+	w, _ := recordingWindow(t)
+	typed := make(chan rune, 8)
+	w.charCallback = func(_ *Window, r rune) { typed <- r }
+	assert.False(t, w.Composing())
+
+	w.compositionStarted()
+	assert.True(t, w.Composing(), "set before the queue runs, so the next repaint already sees it")
+
+	w.compositionEnded("日")
+	assert.False(t, w.Composing())
+	select {
+	case r := <-typed:
+		assert.Equal(t, '日', r)
+	case <-time.After(time.Second):
+		t.Fatal("the composed text was not typed")
+	}
+}
+
 func TestPasteIsQueuedAfterEarlierKeys(t *testing.T) {
 	w, sent := recordingWindow(t)
 	pasted := make(chan string, 1)

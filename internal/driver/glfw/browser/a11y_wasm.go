@@ -74,8 +74,8 @@ func (w *Window) addLiveRegion() {
 		if name == "" {
 			name = keyboardInputLabel
 		}
-		if !textInput.IsUndefined() {
-			textInput.Call(setAttribute, labelAttribute, name)
+		if !w.textInput.IsUndefined() {
+			w.textInput.Call(setAttribute, labelAttribute, name)
 		}
 	}, func(text string) {
 		region.Set("textContent", text)

@@ -939,6 +939,10 @@ func (w *window) cursorPos() (xpos, ypos float64, ok bool) {
 	return xpos, ypos, true
 }
 
+// placeTextInputCaretAfterPaint does nothing, because only the web driver has
+// a textarea for an IME to follow.
+func (*window) placeTextInputCaretAfterPaint() {}
+
 func (w *window) view() *glfw.Window {
 	if w.closing {
 		return nil

@@ -109,11 +109,7 @@ func TestSetTextInputCaretMovesTheTextareaOnlyWhenTheCaretMoves(t *testing.T) {
 	style.Set("setProperty", setProperty)
 	fake := js.Global().Get("Object").New()
 	fake.Set("style", style)
-	saved := textInput
-	textInput = fake
-	defer func() { textInput = saved }()
-
-	w := &Window{devicePixelRatio: 2}
+	w := &Window{devicePixelRatio: 2, textInput: fake}
 	w.SetTextInputCaret(100, 40, 36)
 
 	assert.Equal(t, map[string]string{
@@ -135,6 +131,47 @@ func TestSetTextInputCaretMovesTheTextareaOnlyWhenTheCaretMoves(t *testing.T) {
 	w.SetTextInputCaret(120, 40, 20)
 	assert.Equal(t, "10.00px", props["height"])
 	assert.Equal(t, "16.00px", props["font-size"], "below 16px iOS Safari zooms on focus")
+}
+
+func TestEachWindowMovesOnlyItsOwnTextarea(t *testing.T) {
+	textarea := func() (js.Value, map[string]string, js.Func) {
+		props := map[string]string{}
+		setProperty := js.FuncOf(func(_ js.Value, args []js.Value) any {
+			props[args[0].String()] = args[1].String()
+			return nil
+		})
+		style := js.Global().Get("Object").New()
+		style.Set("setProperty", setProperty)
+		input := js.Global().Get("Object").New()
+		input.Set("style", style)
+		return input, props, setProperty
+	}
+	inputA, propsA, releaseA := textarea()
+	defer releaseA.Release()
+	inputB, propsB, releaseB := textarea()
+	defer releaseB.Release()
+	a := &Window{devicePixelRatio: 1, textInput: inputA}
+	b := &Window{devicePixelRatio: 1, textInput: inputB}
+
+	a.SetTextInputCaret(10, 20, 16)
+
+	assert.Equal(t, "10.00px", propsA["left"])
+	assert.Empty(t, propsB)
+
+	b.SetTextInputCaret(30, 40, 16)
+	assert.Equal(t, "30.00px", propsB["left"])
+	assert.Equal(t, "10.00px", propsA["left"])
+}
+
+func TestAWindowWithoutATextareaIgnoresTheCaret(t *testing.T) {
+	w := &Window{devicePixelRatio: 1}
+	w.SetTextInputCaret(10, 20, 16)
+	w.BlurTextInput()
+	assert.Equal(t, caret{}, w.caret)
+
+	var none *Window
+	none.FocusTextInput()
+	none.BlurTextInput()
 }
 
 func TestRemoveEventListenersTakesOffEveryListenerAdded(t *testing.T) {
