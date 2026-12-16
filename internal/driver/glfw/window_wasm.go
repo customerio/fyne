@@ -67,6 +67,7 @@ type window struct {
 	focusSpeech    string
 	mirrored       []browser.MirrorNode
 	mirrorHandled  bool
+	mirrorActing   bool
 
 	master                          bool
 	fullScreen, fullScreenSecondary bool

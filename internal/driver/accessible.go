@@ -15,6 +15,8 @@ type AccessibleNode struct {
 	Label    string
 	Position fyne.Position
 	Size     fyne.Size
+	// Origin is the object's position in the canvas before the cut.
+	Origin fyne.Position
 }
 
 // WalkAccessible visits, in painting order, each visible accessible object in
@@ -23,6 +25,19 @@ type AccessibleNode struct {
 func WalkAccessible(obj fyne.CanvasObject, visit func(AccessibleNode)) {
 	huge := float32(math.MaxInt32)
 	visitAccessible(obj, fyne.Position{}, fyne.NewPos(-huge/2, -huge/2), fyne.NewSize(huge, huge), visit)
+}
+
+// WalkAccessibleLayers walks only the top overlay when there is one, because it
+// takes all input, and otherwise each of roots, as FindObjectAtPositionMatching
+// does.
+func WalkAccessibleLayers(visit func(AccessibleNode), overlay fyne.CanvasObject, roots ...fyne.CanvasObject) {
+	if overlay != nil {
+		WalkAccessible(overlay, visit)
+		return
+	}
+	for _, root := range roots {
+		WalkAccessible(root, visit)
+	}
 }
 
 func visitAccessible(obj fyne.CanvasObject, offset, clipPos fyne.Position, clipSize fyne.Size, visit func(AccessibleNode)) {
@@ -35,7 +50,7 @@ func visitAccessible(obj fyne.CanvasObject, offset, clipPos fyne.Position, clipS
 	if a, ok := obj.(fyne.Accessible); ok {
 		if role := a.AccessibilityRole(); role != fyne.AccessibleRoleContainer {
 			if p, s, ok := intersect(pos, size, clipPos, clipSize); ok {
-				visit(AccessibleNode{Object: obj, Role: role, Label: a.AccessibilityLabel(), Position: p, Size: s})
+				visit(AccessibleNode{Object: obj, Role: role, Label: a.AccessibilityLabel(), Position: p, Size: s, Origin: pos})
 			}
 			return
 		}

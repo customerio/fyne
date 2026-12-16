@@ -118,7 +118,7 @@ func TestWalkAccessible_CutsToScrolledViewAndLeavesOutWhatIsScrolledAway(t *test
 }
 
 // BenchmarkWalkAccessible_DeepTree walks 100 nested VBoxes with three labels
-// and a button at each level, as F2's caret benchmark does.
+// and a button at each level.
 func BenchmarkWalkAccessible_DeepTree(b *testing.B) {
 	test.NewTempApp(b)
 	var root fyne.CanvasObject = widget.NewLabel("leaf")
@@ -135,4 +135,73 @@ func BenchmarkWalkAccessible_DeepTree(b *testing.B) {
 	for i := 0; i < b.N; i++ {
 		driver.WalkAccessible(root, func(driver.AccessibleNode) {})
 	}
+}
+
+func TestWalkAccessible_LeavesOutWhatAHiddenParentHolds(t *testing.T) {
+	test.NewTempApp(t)
+	hiddenBox := container.NewVBox(widget.NewLabel("Inside"), widget.NewButton("Go", nil))
+	hiddenBox.Hide()
+	content := container.NewVBox(widget.NewLabel("Shown"), hiddenBox)
+	content.Resize(fyne.NewSize(200, 200))
+
+	labels, _ := accessibleLabels(content)
+
+	assert.Equal(t, []string{"Shown"}, labels)
+}
+
+func TestWalkAccessible_CutsToEachOfNestedScrolls(t *testing.T) {
+	test.NewTempApp(t)
+	label := widget.NewLabel("deep")
+	label.Move(fyne.NewPos(0, 50))
+	label.Resize(fyne.NewSize(100, 40))
+	inner := container.NewVScroll(container.NewGridWrap(fyne.NewSize(100, 200), container.NewWithoutLayout(label)))
+	inner.Resize(fyne.NewSize(100, 80))
+	inner.Move(fyne.NewPos(0, 100))
+	outer := container.NewVScroll(container.NewWithoutLayout(inner))
+	outer.Content.Resize(fyne.NewSize(100, 300))
+	outer.Resize(fyne.NewSize(100, 170))
+	inner.Offset = fyne.NewPos(0, 20)
+	inner.Refresh()
+
+	_, nodes := accessibleLabels(outer)
+
+	assert.Len(t, nodes, 1)
+	assert.Equal(t, fyne.NewPos(0, 130), nodes[0].Position)
+	assert.Equal(t, fyne.NewSize(100, 40), nodes[0].Size)
+	assert.Equal(t, fyne.NewPos(0, 130), nodes[0].Origin)
+
+	outer.Resize(fyne.NewSize(100, 150))
+	_, nodes = accessibleLabels(outer)
+
+	assert.Equal(t, fyne.NewSize(100, 20), nodes[0].Size, "cut by the outer scroll")
+}
+
+func TestWalkAccessible_VisitsObjectsAtTheSamePositionEach(t *testing.T) {
+	test.NewTempApp(t)
+	a, b := widget.NewButton("A", nil), widget.NewButton("B", nil)
+	content := container.NewStack(a, b)
+	content.Resize(fyne.NewSize(100, 40))
+
+	labels, nodes := accessibleLabels(content)
+
+	assert.Equal(t, []string{"A", "B"}, labels)
+	assert.Equal(t, nodes[0].Position, nodes[1].Position)
+	assert.Equal(t, nodes[0].Size, nodes[1].Size)
+}
+
+func TestWalkAccessibleLayers_WalksOnlyTheTopOverlay(t *testing.T) {
+	test.NewTempApp(t)
+	content := container.NewVBox(widget.NewButton("Behind", nil))
+	menu := container.NewVBox(widget.NewButton("File", nil))
+	overlay := container.NewVBox(widget.NewButton("OK", nil))
+	for _, c := range []*fyne.Container{content, menu, overlay} {
+		c.Resize(fyne.NewSize(100, 40))
+	}
+	walk := func(overlay fyne.CanvasObject) (labels []string) {
+		driver.WalkAccessibleLayers(func(n driver.AccessibleNode) { labels = append(labels, n.Label) }, overlay, content, menu)
+		return labels
+	}
+
+	assert.Equal(t, []string{"OK"}, walk(overlay))
+	assert.Equal(t, []string{"Behind", "File"}, walk(nil))
 }

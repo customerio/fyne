@@ -8,10 +8,9 @@ import (
 )
 
 const (
-	mirrorIDPrefix  = "fyne-a11y-"
-	mirrorDataKey   = "data-fyne-a11y"
-	activeAttribute = "aria-activedescendant"
-	styleProperty   = "style"
+	mirrorIDPrefix = "fyne-a11y-"
+	mirrorDataKey  = "data-fyne-a11y"
+	styleProperty  = "style"
 )
 
 // MirrorNode is one accessible object in the page's hidden mirror of the
@@ -23,13 +22,23 @@ type MirrorNode struct {
 	Label               string
 	X, Y, Width, Height float32
 	Focusable, Disabled bool
+	// Text places the label where the canvas draws it, so a find highlight
+	// lands on the drawn text.
+	Text MirrorText
 }
 
-// SetMirror makes the mirror hold nodes, in order, and points the input
-// textarea's aria-activedescendant at the focused node, if it is one of them.
-func (w *Window) SetMirror(nodes []MirrorNode, focused any) {
+// MirrorText is where a node's first line of text is drawn, relative to the
+// node and in framebuffer pixels, with Align a CSS text-align value.
+type MirrorText struct {
+	X, Y, Width          float32
+	FontSize, LineHeight float32
+	Align                string
+}
+
+// SetMirror makes the mirror hold nodes, in order.
+func (w *Window) SetMirror(nodes []MirrorNode) {
 	if w.mirror != nil {
-		w.mirror.update(nodes, focused, float32(w.devicePixelRatio))
+		w.mirror.update(nodes, float32(w.devicePixelRatio))
 	}
 }
 
@@ -62,11 +71,10 @@ type mirrorDOM interface {
 	insertBefore(id, before int)
 	setRole(id int, role string)
 	setText(id int, text string)
-	setBounds(id int, x, y, width, height float32)
+	// setStyle sets an inline style property, or removes it when value is "".
+	setStyle(id int, property, value string)
 	setFocusable(id int, focusable bool)
 	setDisabled(id int, disabled bool)
-	// setActive points aria-activedescendant at id, or removes it when id is 0.
-	setActive(id int)
 }
 
 type mirrorEntry struct {
@@ -87,7 +95,6 @@ type mirror struct {
 	first, last *mirrorEntry
 	nextID      int
 	frame       uint64
-	active      int
 	found       []*mirrorEntry // each frame's lookups, kept for the next
 }
 
@@ -95,7 +102,7 @@ func newMirror(dom mirrorDOM) *mirror {
 	return &mirror{dom: dom, byKey: map[any]*mirrorEntry{}, byID: map[int]*mirrorEntry{}}
 }
 
-func (m *mirror) update(nodes []MirrorNode, focused any, pixelRatio float32) {
+func (m *mirror) update(nodes []MirrorNode, pixelRatio float32) {
 	m.frame++
 	found := m.found[:0]
 	for i := range nodes {
@@ -134,11 +141,11 @@ func (m *mirror) update(nodes []MirrorNode, focused any, pixelRatio float32) {
 			e = &mirrorEntry{id: m.nextID, node: n}
 			m.byKey[n.Key], m.byID[e.id] = e, e
 			m.dom.create(e.id)
-			m.set(e.id, MirrorNode{}, n)
+			m.set(e.id, &MirrorNode{}, &n)
 			m.link(e, after)
 			m.dom.insertBefore(e.id, idOf(after))
 		default:
-			m.set(e.id, e.node, n)
+			m.set(e.id, &e.node, &n)
 			e.node = n
 			if e.next != after {
 				m.unlink(e)
@@ -151,19 +158,6 @@ func (m *mirror) update(nodes []MirrorNode, focused any, pixelRatio float32) {
 	}
 	clear(found)
 	m.found = found[:0]
-
-	// The focused key is looked up only when it isn't nil, because from Go 1.26
-	// js/wasm faults on a nil interface key in a map of more than 896 entries.
-	active := 0
-	if focused != nil {
-		if e, ok := m.byKey[focused]; ok {
-			active = e.id
-		}
-	}
-	if active != m.active {
-		m.active = active
-		m.dom.setActive(active)
-	}
 }
 
 // key returns the Key of the node whose element has id.
@@ -178,19 +172,75 @@ func (m *mirror) key(id int) (any, bool) {
 func scaled(n MirrorNode, pixelRatio float32) MirrorNode {
 	if pixelRatio > 0 {
 		n.X, n.Y, n.Width, n.Height = n.X/pixelRatio, n.Y/pixelRatio, n.Width/pixelRatio, n.Height/pixelRatio
+		t := &n.Text
+		t.X, t.Y, t.Width = t.X/pixelRatio, t.Y/pixelRatio, t.Width/pixelRatio
+		t.FontSize, t.LineHeight = t.FontSize/pixelRatio, t.LineHeight/pixelRatio
 	}
 	return n
 }
 
-func (m *mirror) set(id int, old, n MirrorNode) {
+// mirrorLengths are the CSS lengths an element's style takes from its node,
+// in the order lengths gives them.
+var mirrorLengths = [...]string{"left", "top", "width", "height", "paddingLeft", "paddingTop", "paddingRight", "fontSize", "lineHeight"}
+
+// unsetFrom is the first of mirrorLengths left unset at zero, so the root's
+// font size and line height apply to a node without text.
+const unsetFrom = 7
+
+func lengths(n *MirrorNode) [len(mirrorLengths)]float32 {
+	return [...]float32{n.X, n.Y, n.Width, n.Height, paddingLeft(n), max(0, n.Text.Y), paddingRight(n), n.Text.FontSize, n.Text.LineHeight}
+}
+
+// paddingLeft and paddingRight leave the text the widest box that keeps its
+// alignment at the drawn text, because the page's font measures differently
+// from the canvas's and a box only as wide as the drawn text would overflow.
+func paddingLeft(n *MirrorNode) float32 {
+	switch n.Text.Align {
+	case "center":
+		middle := n.Text.X + n.Text.Width/2
+		return max(0, middle-min(middle, n.Width-middle))
+	case "end":
+		return 0
+	default:
+		return max(0, n.Text.X)
+	}
+}
+
+func paddingRight(n *MirrorNode) float32 {
+	switch n.Text.Align {
+	case "center":
+		middle := n.Text.X + n.Text.Width/2
+		return max(0, n.Width-middle-min(middle, n.Width-middle))
+	case "end":
+		return max(0, n.Width-n.Text.X-n.Text.Width)
+	default:
+		return 0
+	}
+}
+
+func (m *mirror) set(id int, old, n *MirrorNode) {
+	if *n == *old {
+		return
+	}
 	if role := ariaRole(n.Role); role != ariaRole(old.Role) {
 		m.dom.setRole(id, role)
 	}
 	if n.Label != old.Label {
 		m.dom.setText(id, n.Label)
 	}
-	if n.X != old.X || n.Y != old.Y || n.Width != old.Width || n.Height != old.Height {
-		m.dom.setBounds(id, n.X, n.Y, n.Width, n.Height)
+	was, now := lengths(old), lengths(n)
+	for i, v := range now {
+		if v == was[i] {
+			continue
+		}
+		value := ""
+		if v != 0 || i < unsetFrom {
+			value = px(v)
+		}
+		m.dom.setStyle(id, mirrorLengths[i], value)
+	}
+	if n.Text.Align != old.Text.Align {
+		m.dom.setStyle(id, "textAlign", n.Text.Align)
 	}
 	if n.Focusable != old.Focusable {
 		m.dom.setFocusable(id, n.Focusable)
@@ -239,9 +289,9 @@ func (m *mirror) link(e, after *mirrorEntry) {
 }
 
 // jsMirror keeps one element per accessible object at its bounds in a layer
-// over the canvas that takes no pointer events and has transparent text, so
-// screen readers and find see the text and find's highlight lands on the canvas
-// where the text is drawn.
+// over the canvas that takes no pointer events or selection and has transparent
+// text, so screen readers and find see the text, find's highlight lands where
+// the canvas draws it, and select-all paints nothing over the canvas.
 type jsMirror struct {
 	root     js.Value
 	elements map[int]js.Value
@@ -250,15 +300,17 @@ type jsMirror struct {
 func (w *Window) addMirror(newJsFuncFrom func(func(js.Value, []js.Value) any) js.Func) {
 	root := document.Call("createElement", "div")
 	root.Set(styleProperty, "position: fixed; left: 0; top: 0; width: 100%; height: 100%; overflow: hidden; "+
-		"pointer-events: none; color: transparent; background: transparent; font-size: 14px;")
+		"pointer-events: none; user-select: none; -webkit-user-select: none; "+
+		"color: transparent; background: transparent; font-family: sans-serif; font-size: 14px;")
 	w.app.Call("appendChild", root)
 	dom := &jsMirror{root: root, elements: map[int]js.Value{}}
 	w.mirror = newMirror(dom)
 	w.mirrorRoot = root
 
-	// The textarea takes the page's focus back once Fyne has acted on an
-	// assistive technology's click or focus, so typing keeps reaching it.
 	handle := func(ev js.Value, run func(key any)) {
+		if run == nil {
+			return
+		}
 		id, ok := mirrorElementID(ev.Get("target"))
 		if !ok {
 			return
@@ -267,12 +319,7 @@ func (w *Window) addMirror(newJsFuncFrom func(func(js.Value, []js.Value) any) js
 		if !ok {
 			return
 		}
-		w.events.push(func() {
-			if run != nil {
-				run(key)
-			}
-			FocusTextInput()
-		})
+		w.events.push(func() { run(key) })
 	}
 	listen := w.eventTarget(root)
 	listen.add("click", newJsFuncFrom(func(_ js.Value, args []js.Value) any {
@@ -309,7 +356,8 @@ func (d *jsMirror) create(id int) {
 	el := document.Call("createElement", "div")
 	el.Set("id", mirrorIDPrefix+strconv.Itoa(id))
 	el.Call(setAttribute, mirrorDataKey, strconv.Itoa(id))
-	el.Set(styleProperty, "position: absolute; margin: 0; padding: 0; overflow: hidden; white-space: pre;")
+	el.Set(styleProperty, "position: absolute; box-sizing: border-box; left: 0; top: 0; width: 0; height: 0; "+
+		"margin: 0; padding: 0; overflow: hidden; white-space: pre;")
 	d.elements[id] = el
 }
 
@@ -338,13 +386,8 @@ func (d *jsMirror) setText(id int, text string) {
 	d.elements[id].Set("textContent", text)
 }
 
-func (d *jsMirror) setBounds(id int, x, y, width, height float32) {
-	style := d.elements[id].Get(styleProperty)
-	style.Set("left", px(x))
-	style.Set("top", px(y))
-	style.Set("width", px(width))
-	style.Set("height", px(height))
-	style.Set("lineHeight", px(height))
+func (d *jsMirror) setStyle(id int, property, value string) {
+	d.elements[id].Get(styleProperty).Set(property, value)
 }
 
 func (d *jsMirror) setFocusable(id int, focusable bool) {
@@ -361,17 +404,6 @@ func (d *jsMirror) setDisabled(id int, disabled bool) {
 		return
 	}
 	d.elements[id].Call(removeAttribute, "aria-disabled")
-}
-
-func (*jsMirror) setActive(id int) {
-	if textInput.IsUndefined() {
-		return
-	}
-	if id == 0 {
-		textInput.Call(removeAttribute, activeAttribute)
-		return
-	}
-	textInput.Call(setAttribute, activeAttribute, mirrorIDPrefix+strconv.Itoa(id))
 }
 
 func px(v float32) string {

@@ -25,7 +25,7 @@ func TestAriaRole(t *testing.T) {
 
 type fakeElement struct {
 	role, text          string
-	x, y, width, height float32
+	style               map[string]string
 	focusable, disabled bool
 }
 
@@ -33,7 +33,6 @@ type fakeElement struct {
 type fakeDOM struct {
 	order    []int
 	elements map[int]*fakeElement
-	active   int
 	ops      int
 }
 
@@ -41,7 +40,7 @@ func newFakeDOM() *fakeDOM {
 	return &fakeDOM{elements: map[int]*fakeElement{}}
 }
 
-func (d *fakeDOM) create(id int) { d.ops++; d.elements[id] = &fakeElement{} }
+func (d *fakeDOM) create(id int) { d.ops++; d.elements[id] = &fakeElement{style: map[string]string{}} }
 
 func (d *fakeDOM) remove(id int) {
 	d.ops++
@@ -61,14 +60,16 @@ func (d *fakeDOM) insertBefore(id, before int) {
 
 func (d *fakeDOM) setRole(id int, role string) { d.ops++; d.elements[id].role = role }
 func (d *fakeDOM) setText(id int, text string) { d.ops++; d.elements[id].text = text }
-func (d *fakeDOM) setBounds(id int, x, y, w, h float32) {
+func (d *fakeDOM) setStyle(id int, property, value string) {
 	d.ops++
-	e := d.elements[id]
-	e.x, e.y, e.width, e.height = x, y, w, h
+	if value == "" {
+		delete(d.elements[id].style, property)
+		return
+	}
+	d.elements[id].style[property] = value
 }
 func (d *fakeDOM) setFocusable(id int, f bool) { d.ops++; d.elements[id].focusable = f }
 func (d *fakeDOM) setDisabled(id int, v bool)  { d.ops++; d.elements[id].disabled = v }
-func (d *fakeDOM) setActive(id int)            { d.ops++; d.active = id }
 
 // texts returns the elements' text in page order.
 func (d *fakeDOM) texts() []string {
@@ -93,11 +94,13 @@ func TestMirror_AddsElementsInOrderWithRoleTextAndBounds(t *testing.T) {
 		{Key: save, Role: "button", Label: "Save", X: 20, Y: 40, Width: 100, Height: 30, Focusable: true},
 		{Key: docs, Role: "link", Label: "Docs", Disabled: true},
 		node(&object{"Hello"}, "text"),
-	}, nil, 2)
+	}, 2)
 
 	assert.Equal(t, []string{"Save", "Docs", "Hello"}, dom.texts())
 	first := dom.elements[dom.order[0]]
-	assert.Equal(t, fakeElement{role: "button", text: "Save", x: 10, y: 20, width: 50, height: 15, focusable: true}, *first)
+	assert.Equal(t, fakeElement{role: "button", text: "Save", focusable: true, style: map[string]string{
+		"left": "10.00px", "top": "20.00px", "width": "50.00px", "height": "15.00px",
+	}}, *first)
 	assert.Equal(t, "link", dom.elements[dom.order[1]].role)
 	assert.True(t, dom.elements[dom.order[1]].disabled)
 	assert.Equal(t, "", dom.elements[dom.order[2]].role)
@@ -107,10 +110,10 @@ func TestMirror_UnchangedFrameTouchesNothing(t *testing.T) {
 	dom := newFakeDOM()
 	m := newMirror(dom)
 	nodes := []MirrorNode{node(&object{"a"}, "text"), node(&object{"b"}, "button")}
-	m.update(nodes, nodes[1].Key, 1)
+	m.update(nodes, 1)
 	dom.ops = 0
 
-	m.update(nodes, nodes[1].Key, 1)
+	m.update(nodes, 1)
 
 	assert.Zero(t, dom.ops)
 }
@@ -119,10 +122,10 @@ func TestMirror_RemovesWhatLeft(t *testing.T) {
 	dom := newFakeDOM()
 	m := newMirror(dom)
 	a, b, c := &object{"a"}, &object{"b"}, &object{"c"}
-	m.update([]MirrorNode{node(a, "text"), node(b, "text"), node(c, "text")}, nil, 1)
+	m.update([]MirrorNode{node(a, "text"), node(b, "text"), node(c, "text")}, 1)
 	dom.ops = 0
 
-	m.update([]MirrorNode{node(a, "text"), node(c, "text")}, nil, 1)
+	m.update([]MirrorNode{node(a, "text"), node(c, "text")}, 1)
 
 	assert.Equal(t, []string{"a", "c"}, dom.texts())
 	assert.Equal(t, 1, dom.ops)
@@ -135,9 +138,9 @@ func TestMirror_AddsInTheMiddle(t *testing.T) {
 	dom := newFakeDOM()
 	m := newMirror(dom)
 	a, b, c := &object{"a"}, &object{"b"}, &object{"c"}
-	m.update([]MirrorNode{node(a, "text"), node(c, "text")}, nil, 1)
+	m.update([]MirrorNode{node(a, "text"), node(c, "text")}, 1)
 
-	m.update([]MirrorNode{node(a, "text"), node(b, "text"), node(c, "text")}, nil, 1)
+	m.update([]MirrorNode{node(a, "text"), node(b, "text"), node(c, "text")}, 1)
 
 	assert.Equal(t, []string{"a", "b", "c"}, dom.texts())
 }
@@ -147,7 +150,7 @@ func TestMirror_MovesKeepingElements(t *testing.T) {
 		dom := newFakeDOM()
 		m := newMirror(dom)
 		objects := []*object{{"a"}, {"b"}, {"c"}}
-		m.update([]MirrorNode{node(objects[0], "text"), node(objects[1], "text"), node(objects[2], "text")}, nil, 1)
+		m.update([]MirrorNode{node(objects[0], "text"), node(objects[1], "text"), node(objects[2], "text")}, 1)
 		ids := slices.Clone(dom.order)
 
 		var nodes []MirrorNode
@@ -158,7 +161,7 @@ func TestMirror_MovesKeepingElements(t *testing.T) {
 			want = append(want, objects[i].name)
 			wantIDs = append(wantIDs, ids[i])
 		}
-		m.update(nodes, nil, 1)
+		m.update(nodes, 1)
 
 		assert.Equal(t, want, dom.texts(), order)
 		assert.Equal(t, wantIDs, dom.order, "the same elements, moved: %v", order)
@@ -169,29 +172,94 @@ func TestMirror_RenamesAndMovesBoundsInPlace(t *testing.T) {
 	dom := newFakeDOM()
 	m := newMirror(dom)
 	label := &object{"Old"}
-	m.update([]MirrorNode{node(label, "text")}, nil, 1)
+	m.update([]MirrorNode{node(label, "text")}, 1)
 	id := dom.order[0]
 	dom.ops = 0
 
 	n := node(label, "text")
 	n.Label = "New"
 	n.Y = 30
-	m.update([]MirrorNode{n}, nil, 1)
+	m.update([]MirrorNode{n}, 1)
 
 	assert.Equal(t, []int{id}, dom.order)
 	assert.Equal(t, "New", dom.elements[id].text)
-	assert.Equal(t, float32(30), dom.elements[id].y)
-	assert.Equal(t, 2, dom.ops, "one text and one bounds change")
+	assert.Equal(t, "30.00px", dom.elements[id].style["top"])
+	assert.Equal(t, 2, dom.ops, "the text and the top, nothing else")
+}
+
+func TestMirror_PlacesTextWhereItIsDrawn(t *testing.T) {
+	dom := newFakeDOM()
+	m := newMirror(dom)
+	o := &object{"Centred"}
+	n := MirrorNode{Key: o, Role: "text", Label: "Centred", Width: 200, Height: 60,
+		Text: MirrorText{X: 60, Y: 10, Width: 120, FontSize: 28, LineHeight: 40, Align: "center"}}
+	m.update([]MirrorNode{n}, 2)
+	style := dom.elements[dom.order[0]].style
+
+	assert.Equal(t, map[string]string{
+		"width": "100.00px", "height": "30.00px",
+		"paddingLeft": "20.00px", "paddingTop": "5.00px",
+		"fontSize": "14.00px", "lineHeight": "20.00px", "textAlign": "center",
+	}, style, "centred on the drawn text at 60px")
+
+	n.Text.Align = "end"
+	m.update([]MirrorNode{n}, 2)
+
+	assert.Equal(t, "0.00px", style["paddingLeft"])
+	assert.Equal(t, "10.00px", style["paddingRight"], "ending where the drawn text ends")
+
+	n.Text.Align = "start"
+	m.update([]MirrorNode{n}, 2)
+
+	assert.Equal(t, "30.00px", style["paddingLeft"])
+	assert.Equal(t, "0.00px", style["paddingRight"])
+
+	n.Text = MirrorText{}
+	m.update([]MirrorNode{n}, 2)
+
+	assert.Equal(t, map[string]string{
+		"width": "100.00px", "height": "30.00px",
+		"paddingLeft": "0.00px", "paddingTop": "0.00px", "paddingRight": "0.00px",
+	}, style, "no text leaves the root's font and line height")
+}
+
+func TestMirror_MovingWritesOnlyWhatChanged(t *testing.T) {
+	dom := newFakeDOM()
+	m := newMirror(dom)
+	o := &object{"x"}
+	n := MirrorNode{Key: o, Role: "text", Label: "x", Width: 100, Height: 20,
+		Text: MirrorText{X: 4, Width: 90, FontSize: 14, LineHeight: 20, Align: "start"}}
+	m.update([]MirrorNode{n}, 1)
+	dom.ops = 0
+
+	n.Y = 40
+	m.update([]MirrorNode{n}, 1)
+
+	assert.Equal(t, 1, dom.ops, "a scroll writes only top")
+	assert.Equal(t, "40.00px", dom.elements[dom.order[0]].style["top"])
+}
+
+func TestMirror_ObjectsAtTheSamePositionGetAnElementEach(t *testing.T) {
+	dom := newFakeDOM()
+	m := newMirror(dom)
+	a, b := &object{"a"}, &object{"b"}
+	m.update([]MirrorNode{node(a, "button"), node(b, "button")}, 1)
+
+	assert.Equal(t, []string{"a", "b"}, dom.texts())
+	key, _ := m.key(dom.order[0])
+	assert.Same(t, a, key)
+	key, _ = m.key(dom.order[1])
+	assert.Same(t, b, key)
 }
 
 func TestMirror_RoleChangeSetsOnlyTheRole(t *testing.T) {
 	dom := newFakeDOM()
 	m := newMirror(dom)
 	o := &object{"x"}
-	m.update([]MirrorNode{node(o, "text")}, nil, 1)
+	m.update([]MirrorNode{node(o, "text")}, 1)
 	dom.ops = 0
 
-	m.update([]MirrorNode{node(o, "link")}, nil, 1)
+	m.update([]MirrorNode{node(o, "link")}, 1)
 
 	assert.Equal(t, "link", dom.elements[dom.order[0]].role)
 	assert.Equal(t, 1, dom.ops)
@@ -201,63 +269,22 @@ func TestMirror_SameObjectTwiceGetsOneElement(t *testing.T) {
 	dom := newFakeDOM()
 	m := newMirror(dom)
 	a, b := &object{"a"}, &object{"b"}
-	m.update([]MirrorNode{node(a, "text"), node(b, "text"), node(a, "text")}, nil, 1)
+	m.update([]MirrorNode{node(a, "text"), node(b, "text"), node(a, "text")}, 1)
 
 	assert.Len(t, dom.order, 2)
 	assert.ElementsMatch(t, []string{"a", "b"}, dom.texts())
-}
-
-func TestMirror_FocusPointsActiveDescendantAtTheFocusedElement(t *testing.T) {
-	dom := newFakeDOM()
-	m := newMirror(dom)
-	a, b, offPage := &object{"a"}, &object{"b"}, &object{"gone"}
-	nodes := []MirrorNode{node(a, "button"), node(b, "button")}
-
-	m.update(nodes, b, 1)
-	assert.Equal(t, dom.order[1], dom.active)
-	key, ok := m.key(dom.active)
-	assert.True(t, ok)
-	assert.Same(t, b, key)
-
-	m.update(nodes, a, 1)
-	assert.Equal(t, dom.order[0], dom.active)
-
-	m.update(nodes, offPage, 1)
-	assert.Zero(t, dom.active, "focus on something the mirror doesn't hold")
-
-	m.update(nodes, a, 1)
-	m.update(nodes, nil, 1)
-	assert.Zero(t, dom.active)
-
-	m.update(nodes, b, 1)
-	m.update([]MirrorNode{node(a, "button")}, b, 1)
-	assert.Zero(t, dom.active, "the focused element was removed")
-}
-
-// TestMirror_NothingFocusedInALargeTree uses 2000 nodes because Go 1.26's
-// js/wasm faults on a nil interface key in a map of more than 896 entries.
-func TestMirror_NothingFocusedInALargeTree(t *testing.T) {
-	dom := newFakeDOM()
-	m := newMirror(dom)
-	nodes := benchmarkNodes(2000)
-
-	m.update(nodes, nil, 1)
-
-	assert.Len(t, dom.order, 2000)
-	assert.Zero(t, dom.active)
 }
 
 func TestMirror_EmptyFrameRemovesEverything(t *testing.T) {
 	dom := newFakeDOM()
 	m := newMirror(dom)
 	a := &object{"a"}
-	m.update([]MirrorNode{node(a, "button")}, a, 1)
+	m.update([]MirrorNode{node(a, "button")}, 1)
 
-	m.update(nil, nil, 1)
+	m.update(nil, 1)
 
 	assert.Empty(t, dom.order)
 	assert.Empty(t, dom.elements)
-	assert.Zero(t, dom.active)
 	assert.Nil(t, m.first)
 	assert.Nil(t, m.last)
 }
@@ -265,15 +292,14 @@ func TestMirror_EmptyFrameRemovesEverything(t *testing.T) {
 // countDOM only counts, so benchmarks measure the diff and the calls it makes.
 type countDOM struct{ ops int }
 
-func (d *countDOM) create(int)                                        { d.ops++ }
-func (d *countDOM) remove(int)                                        { d.ops++ }
-func (d *countDOM) insertBefore(int, int)                             { d.ops++ }
-func (d *countDOM) setRole(int, string)                               { d.ops++ }
-func (d *countDOM) setText(int, string)                               { d.ops++ }
-func (d *countDOM) setBounds(int, float32, float32, float32, float32) { d.ops++ }
-func (d *countDOM) setFocusable(int, bool)                            { d.ops++ }
-func (d *countDOM) setDisabled(int, bool)                             { d.ops++ }
-func (d *countDOM) setActive(int)                                     { d.ops++ }
+func (d *countDOM) create(int)                   { d.ops++ }
+func (d *countDOM) remove(int)                   { d.ops++ }
+func (d *countDOM) insertBefore(int, int)        { d.ops++ }
+func (d *countDOM) setRole(int, string)          { d.ops++ }
+func (d *countDOM) setText(int, string)          { d.ops++ }
+func (d *countDOM) setStyle(int, string, string) { d.ops++ }
+func (d *countDOM) setFocusable(int, bool)       { d.ops++ }
+func (d *countDOM) setDisabled(int, bool)        { d.ops++ }
 
 func benchmarkNodes(n int) []MirrorNode {
 	nodes := make([]MirrorNode, n)
@@ -284,25 +310,31 @@ func benchmarkNodes(n int) []MirrorNode {
 }
 
 func BenchmarkMirror_Unchanged2000(b *testing.B) {
-	m := newMirror(&countDOM{})
+	dom := &countDOM{}
+	m := newMirror(dom)
 	nodes := benchmarkNodes(2000)
-	m.update(nodes, nil, 1)
+	m.update(nodes, 1)
+	dom.ops = 0
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		m.update(nodes, nil, 1)
+		m.update(nodes, 1)
 	}
+	b.ReportMetric(float64(dom.ops)/float64(b.N), "writes/op")
 }
 
 // BenchmarkMirror_Scrolled2000 moves every element, as a scroll does.
 func BenchmarkMirror_Scrolled2000(b *testing.B) {
-	m := newMirror(&countDOM{})
+	dom := &countDOM{}
+	m := newMirror(dom)
 	nodes := benchmarkNodes(2000)
-	m.update(nodes, nil, 1)
+	m.update(nodes, 1)
+	dom.ops = 0
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		for j := range nodes {
 			nodes[j].Y++
 		}
-		m.update(nodes, nil, 1)
+		m.update(nodes, 1)
 	}
+	b.ReportMetric(float64(dom.ops)/float64(b.N), "writes/op")
 }

@@ -51,19 +51,25 @@ func (*glDevice) showVirtualKeyboard() {
 
 func connectKeyboard(c *glCanvas) {
 	c.OnFocus = func(obj fyne.Focusable) {
-		updateCanvasAccessibility(c)
-		handleKeyboard(obj)
+		if !updateCanvasAccessibility(c) {
+			handleKeyboard(obj)
+		}
 	}
 	c.OnUnfocus = func() {
-		updateCanvasAccessibility(c)
-		hideVirtualKeyboard()
+		if !updateCanvasAccessibility(c) {
+			hideVirtualKeyboard()
+		}
 	}
 }
 
-func updateCanvasAccessibility(c *glCanvas) {
+// updateCanvasAccessibility reports whether the mirror is acting for an
+// assistive technology, which then decides where the page's focus goes.
+func updateCanvasAccessibility(c *glCanvas) (mirrorActing bool) {
 	if w, ok := c.context.(*window); ok {
 		w.updateAccessibility()
+		return w.mirrorActing
 	}
+	return false
 }
 
 func isMacOSRuntime() bool {
