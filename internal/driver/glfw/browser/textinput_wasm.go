@@ -21,7 +21,7 @@ func (w *Window) addTextInput(newJsFuncFrom func(func(js.Value, []js.Value) any)
 
 	input := document.Call("createElement", "textarea")
 	for name, value := range map[string]string{
-		"aria-label":     "Keyboard input",
+		"aria-label":     keyboardInputLabel,
 		"autocapitalize": off,
 		"autocomplete":   off,
 		"autocorrect":    off,
@@ -32,7 +32,7 @@ func (w *Window) addTextInput(newJsFuncFrom func(func(js.Value, []js.Value) any)
 	input.Set("style", "position: fixed; left: 0; bottom: 0; width: 1px; height: 1px; "+
 		"padding: 0; border: 0; margin: 0; opacity: 0; resize: none; overflow: hidden; "+
 		"pointer-events: none; font-size: 16px;")
-	document.Get("body").Call("appendChild", input)
+	w.app.Call("appendChild", input)
 	textInput = input
 
 	listen := input.Get("addEventListener").Call("bind", input)
