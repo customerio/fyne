@@ -14,22 +14,44 @@ func DefaultEmojiFont() fyne.Resource {
 	return emoji
 }
 
+// SetEmojiFont sets the font that DefaultEmojiFont returns and draws every window's text again with it.
+// A web app starts with no emoji font, so that its download is smaller, and can pass one here once it has fetched it.
+// Passing nil removes the emoji font.
+// Call it on the app's goroutine, through fyne.Do from any other.
+//
+// Since: 2.9
+func SetEmojiFont(font fyne.Resource) {
+	emoji = font
+	app := fyne.CurrentApp()
+	if app == nil {
+		return
+	}
+	// The drivers clear their font caches and refresh each window when the settings apply, so applying them again picks up the font.
+	if s, ok := app.Settings().(interface{ RefreshFonts() }); ok {
+		s.RefreshFonts()
+	}
+}
+
 // DefaultTextBoldFont returns the font resource for the built-in bold font style.
+// This returns nil if the application was built with -tags no_default_text_fonts.
 func DefaultTextBoldFont() fyne.Resource {
 	return bold
 }
 
 // DefaultTextBoldItalicFont returns the font resource for the built-in bold and italic font style.
+// This returns nil if the application was built with -tags no_default_text_fonts.
 func DefaultTextBoldItalicFont() fyne.Resource {
 	return bolditalic
 }
 
 // DefaultTextFont returns the font resource for the built-in regular font style.
+// This returns nil if the application was built with -tags no_default_text_fonts.
 func DefaultTextFont() fyne.Resource {
 	return regular
 }
 
 // DefaultTextItalicFont returns the font resource for the built-in italic font style.
+// This returns nil if the application was built with -tags no_default_text_fonts.
 func DefaultTextItalicFont() fyne.Resource {
 	return italic
 }

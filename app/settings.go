@@ -106,6 +106,11 @@ func (s *settings) AddListener(listener func(fyne.Settings)) {
 	s.listeners = append(s.listeners, listener)
 }
 
+// RefreshFonts applies the settings again, so the driver clears its font caches and draws every window again.
+func (s *settings) RefreshFonts() {
+	s.apply()
+}
+
 func (s *settings) apply() {
 	s.changeListeners.Range(func(listener chan fyne.Settings, _ bool) bool {
 		select {

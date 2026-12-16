@@ -94,7 +94,8 @@ func lookupRuneFont(r rune, family string, aspect font.Aspect) *font.Face {
 
 func lookupFaces(t, fallback fyne.Resource, additional []fyne.Resource, family string, style fyne.TextStyle) (faces *dynamicFontMap) {
 	f1 := loadMeasureFont(t)
-	if t == fallback {
+	// The fallback is nil in a build with no_default_text_fonts, so the theme's font stands alone.
+	if t == fallback || fallback == nil {
 		faces = &dynamicFontMap{family: family, faces: []*font.Face{f1}}
 	} else {
 		f2 := loadMeasureFont(fallback)

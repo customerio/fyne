@@ -284,6 +284,11 @@ func (s *testSettings) Scale() float32 {
 	return s.scale
 }
 
+// RefreshFonts applies the settings again, so the font caches clear and every window draws again.
+func (s *testSettings) RefreshFonts() {
+	s.apply()
+}
+
 func (s *testSettings) apply() {
 	s.propertyLock.RLock()
 	listeners := s.changeListeners

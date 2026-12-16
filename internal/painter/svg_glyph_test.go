@@ -3,6 +3,7 @@ package painter_test
 import (
 	"image"
 	"image/color"
+	"os"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -10,6 +11,7 @@ import (
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/internal/painter"
 	"fyne.io/fyne/v2/test"
+	"fyne.io/fyne/v2/theme"
 )
 
 // inkBounds is the smallest rectangle holding every pixel drawn.
@@ -25,8 +27,22 @@ func inkBounds(img *image.NRGBA) image.Rectangle {
 	return out
 }
 
+// withEmojiFont sets the emoji font from the theme's source when the build has none, because a web build starts without it.
+func withEmojiFont(t *testing.T) {
+	if theme.DefaultEmojiFont() != nil {
+		return
+	}
+	data, err := os.ReadFile("../../theme/font/EmojiOneColor.otf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	theme.SetEmojiFont(&fyne.StaticResource{StaticName: "EmojiOneColor.otf", StaticContent: data})
+	t.Cleanup(func() { theme.SetEmojiFont(nil) })
+}
+
 func TestDrawString_SVGEmojiFillsTheLine(t *testing.T) {
 	test.NewTempApp(t)
+	withEmojiFont(t)
 	const size = 100
 	style := fyne.TextStyle{}
 	face := painter.CachedFontFace(style, nil, nil)
@@ -54,6 +70,7 @@ func TestDrawString_SVGEmojiFillsTheLine(t *testing.T) {
 
 func TestDrawString_EmojiPresentationIsInColour(t *testing.T) {
 	test.NewTempApp(t)
+	withEmojiFont(t)
 	for _, style := range []fyne.TextStyle{{}, {Monospace: true}} {
 		face := painter.CachedFontFace(style, nil, nil)
 		img := image.NewNRGBA(image.Rect(0, 0, 200, 200))
