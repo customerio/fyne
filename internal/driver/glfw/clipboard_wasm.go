@@ -41,6 +41,6 @@ func (c pasteClipboard) Content() string {
 	return browser.GetClipboardString()
 }
 
-func (c pasteClipboard) SetContent(content string) {
+func (pasteClipboard) SetContent(content string) {
 	browser.SetClipboardString(content)
 }

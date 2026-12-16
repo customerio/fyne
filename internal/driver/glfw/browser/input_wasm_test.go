@@ -208,7 +208,7 @@ func TestPasteIsQueuedAfterEarlierKeys(t *testing.T) {
 
 func TestPasteTextLastsUntilTheClipboardIsWritten(t *testing.T) {
 	written := ""
-	write := js.FuncOf(func(this js.Value, args []js.Value) any {
+	write := js.FuncOf(func(_ js.Value, args []js.Value) any {
 		written = args[0].String()
 		return nil
 	})

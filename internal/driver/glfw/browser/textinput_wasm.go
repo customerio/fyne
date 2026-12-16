@@ -17,12 +17,14 @@ var textInput js.Value
 // keydown leaves to the browser, arrive there and become typed text and a
 // paste shortcut.
 func (w *Window) addTextInput(newJsFuncFrom func(func(js.Value, []js.Value) any) js.Func) {
+	const off = "off"
+
 	input := document.Call("createElement", "textarea")
 	for name, value := range map[string]string{
 		"aria-label":     "Keyboard input",
-		"autocapitalize": "off",
-		"autocomplete":   "off",
-		"autocorrect":    "off",
+		"autocapitalize": off,
+		"autocomplete":   off,
+		"autocorrect":    off,
 		"spellcheck":     "false",
 	} {
 		input.Call("setAttribute", name, value)
@@ -34,13 +36,13 @@ func (w *Window) addTextInput(newJsFuncFrom func(func(js.Value, []js.Value) any)
 	textInput = input
 
 	listen := input.Get("addEventListener").Call("bind", input)
-	listen.Invoke("compositionend", newJsFuncFrom(func(this js.Value, args []js.Value) any {
+	listen.Invoke("compositionend", newJsFuncFrom(func(_ js.Value, args []js.Value) any {
 		text := args[0].Get("data").String()
 		input.Set("value", "")
 		w.events.push(func() { w.typeText(text) })
 		return nil
 	}))
-	listen.Invoke("input", newJsFuncFrom(func(this js.Value, args []js.Value) any {
+	listen.Invoke("input", newJsFuncFrom(func(_ js.Value, args []js.Value) any {
 		ev := args[0]
 		if ev.Get("isComposing").Bool() {
 			return nil
@@ -56,7 +58,7 @@ func (w *Window) addTextInput(newJsFuncFrom func(func(js.Value, []js.Value) any)
 		return nil
 	}))
 
-	onPaste := newJsFuncFrom(func(this js.Value, args []js.Value) any {
+	onPaste := newJsFuncFrom(func(_ js.Value, args []js.Value) any {
 		ev := args[0]
 		ev.Call("preventDefault")
 		data := ev.Get("clipboardData")
@@ -138,7 +140,12 @@ func keyText(key string) string {
 }
 
 func isControl(r rune) bool {
-	return r < 0x20 || r == 0x7f
+	const (
+		space = 0x20
+		del   = 0x7f
+	)
+
+	return r < space || r == del
 }
 
 // typesText reports whether a key pressed with mods types its text, so Option

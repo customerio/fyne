@@ -557,7 +557,7 @@ var animationFrameChan = make(chan struct{}, 1)
 // that timed out does not ask for a second one.
 var framePending atomic.Bool
 
-var animationFrameCallback = js.FuncOf(func(this js.Value, args []js.Value) any {
+var animationFrameCallback = js.FuncOf(func(_ js.Value, args []js.Value) any {
 	framePending.Store(false)
 	select {
 	case animationFrameChan <- struct{}{}:
@@ -795,21 +795,26 @@ const (
 // keyFromCode counts a modifier with no side, as some synthesized events send,
 // as the left one, so it is still a modifier.
 func keyFromCode(code, location int) Key {
-	const keyLocationRight = 2
+	const (
+		keyLocationRight = 2
+		shiftKeyCode     = 16
+		controlKeyCode   = 17
+		altKeyCode       = 18
+	)
 
 	right := location == keyLocationRight
 	switch code {
-	case 16:
+	case shiftKeyCode:
 		if right {
 			return KeyRightShift
 		}
 		return KeyLeftShift
-	case 17:
+	case controlKeyCode:
 		if right {
 			return KeyRightControl
 		}
 		return KeyLeftControl
-	case 18:
+	case altKeyCode:
 		if right {
 			return KeyRightAlt
 		}
