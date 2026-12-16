@@ -524,7 +524,7 @@ func (w *window) processMouseClicked(button desktop.MouseButton, action action, 
 		AbsolutePosition: mousePos,
 	}
 
-	focusedBefore := w.canvas.Focused()
+	focusBefore := w.canvas.FocusState()
 	coMouse := co
 	if wid, ok := co.(desktop.Mouseable); ok {
 		mev := &desktop.MouseEvent{
@@ -536,7 +536,7 @@ func (w *window) processMouseClicked(button desktop.MouseButton, action action, 
 		w.mouseClickedHandleMouseable(mev, action, wid)
 	}
 
-	w.unfocusOnClickAway(co, focusedBefore, mousePos, action)
+	w.unfocusOnClickAway(co, focusBefore, mousePos, button, action)
 
 	switch action {
 	case press:
@@ -598,16 +598,19 @@ func (w *window) processMouseClicked(button desktop.MouseButton, action action, 
 // unfocusOnClickAway clears focus when a click lands away from the focused
 // object, unless a handler of this click's press or release moved focus,
 // because the handler chose where it goes.
-func (w *window) unfocusOnClickAway(co fyne.CanvasObject, focusedBefore fyne.Focusable, mousePos fyne.Position, action action) {
+func (w *window) unfocusOnClickAway(co fyne.CanvasObject, before common.FocusState, mousePos fyne.Position, button desktop.MouseButton, action action) {
 	focused := w.canvas.Focused()
+	moved := w.canvas.FocusMovedSince(before)
 	if action == press {
-		w.focusedByPress = nil
-		if focused != focusedBefore {
+		if w.mouseButton == 0 { // a press while another button is held is part of the same click
+			w.focusedByPress = nil
+		}
+		if moved {
 			w.focusedByPress = focused
 		}
 	}
-	focusedByClick := focused != nil && (focused != focusedBefore || focused == w.focusedByPress)
-	if action == release {
+	focusedByClick := moved || (focused != nil && focused == w.focusedByPress)
+	if action == release && w.mouseButton&^button == 0 {
 		w.focusedByPress = nil
 	}
 	if wid, ok := co.(fyne.Focusable); focusedByClick || (ok && wid == focused) {

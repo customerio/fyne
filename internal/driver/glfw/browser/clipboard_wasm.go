@@ -10,16 +10,19 @@ import (
 
 var clipboard = js.Global().Get("navigator").Get("clipboard")
 
-// known is the clipboard text the page last saw, from its own write or a
-// paste event, which holds until the page loses focus, because only then can
-// another app or tab change the clipboard.
+// known is the clipboard text the page last saw, from its own write once the
+// browser took it or from a paste event, which holds until the page loses
+// focus, because only then can another app or tab change the clipboard.
 var known struct {
 	sync.Mutex
 	text  string
 	valid bool
-	// target is the window a granted read pastes into, the last one
-	// created, because a page shows one.
+	// target is the window whose event queue a granted read is delivered
+	// on, the last one created, because a page shows one.
 	target *Window
+	// deliver gets the text of the read in flight, and is the latest asker's,
+	// because a read waiting on a prompt answers whoever asked last.
+	deliver func(Paste)
 }
 
 func remember(text string) {
@@ -36,14 +39,14 @@ func forgetClipboard() {
 	known.Unlock()
 }
 
-// setReadTarget makes w the window a granted read pastes into.
+// setReadTarget makes w the window a granted read is delivered on.
 func setReadTarget(w *Window) {
 	known.Lock()
 	known.target = w
 	known.Unlock()
 }
 
-// dropReadTarget leaves no window to paste into when w was it, so a read
+// dropReadTarget leaves no window to deliver on when w was it, so a read
 // granted after Destroy goes nowhere.
 func dropReadTarget(w *Window) {
 	known.Lock()
@@ -58,26 +61,34 @@ func dropReadTarget(w *Window) {
 var reading atomic.Bool
 
 // GetClipboardString returns the clipboard text the page last saw while it
-// kept focus, and otherwise "" at once, never waiting on navigator.clipboard,
-// whose readText can wait on a permission prompt and would park the main loop.
-// When it returns "" it starts a readText whose text, if the browser grants
-// it, reaches the focused object as a paste, so a menu's Paste still works.
+// kept focus, and otherwise "", never waiting on navigator.clipboard, whose
+// readText can wait on a permission prompt and would park the main loop.
 func GetClipboardString() string {
-	known.Lock()
-	text, valid := known.text, known.valid
-	known.Unlock()
-	if valid {
-		return text
-	}
-	readClipboard()
-	return ""
+	text, _ := KnownClipboardString()
+	return text
 }
 
-func readClipboard() {
+// KnownClipboardString reports false when the page cannot know the clipboard
+// without asking the browser, so a caller can tell "unknown" from empty.
+func KnownClipboardString() (string, bool) {
+	known.Lock()
+	defer known.Unlock()
+	return known.text, known.valid
+}
+
+// ReadClipboard asks the browser for the clipboard without waiting, and gives
+// deliver its text on the window's event queue if the browser grants it, the
+// clipboard holds text, and no paste or copy landed meanwhile, because the
+// page then already holds a newer clipboard than the read's.
+func ReadClipboard(deliver func(Paste)) {
+	known.Lock()
+	known.deliver = deliver
+	known.Unlock()
 	if !clipboard.Truthy() || clipboard.Get("readText").IsUndefined() || !reading.CompareAndSwap(false, true) {
 		return
 	}
 
+	writes := clipboardWrites.Load()
 	var read, failed js.Func
 	done := func() {
 		reading.Store(false)
@@ -89,30 +100,60 @@ func readClipboard() {
 		if len(args) == 0 || args[0].Type() != js.TypeString || args[0].String() == "" {
 			return nil
 		}
+		text := args[0].String()
 		known.Lock()
-		w := known.target
+		w, deliver := known.target, known.deliver
+		stale := known.valid || clipboardWrites.Load() != writes
+		known.deliver = nil
 		known.Unlock()
-		if w != nil {
-			w.pasted(newPaste(args[0].String()))
+		if w == nil || deliver == nil || stale {
+			return nil
 		}
+		w.events.push(func() { deliver(newPaste(text)) })
 		return nil
 	})
 	failed = js.FuncOf(func(js.Value, []js.Value) any {
+		known.Lock()
+		known.deliver = nil
+		known.Unlock()
 		done() // denied, or outside a user gesture, which is the same as empty
 		return nil
 	})
 	clipboard.Call("readText").Call("then", read, failed)
 }
 
-// SetClipboardString sets the system clipboard to the specified UTF-8 encoded string.
+// SetClipboardString sets the system clipboard to the specified UTF-8 encoded
+// string, and the page knows it only once writeText resolves, because until
+// then, or if the browser refuses, the clipboard still holds what it held.
 //
 // This function may only be called from the main thread.
 func SetClipboardString(str string) {
-	clipboardWrites.Add(1)
-	remember(str)
-	if clipboard.Truthy() {
-		clipboard.Call("writeText", str)
+	writes := clipboardWrites.Add(1)
+	forgetClipboard()
+	if !clipboard.Truthy() {
+		return
 	}
+	var wrote, failed js.Func
+	release := func() {
+		wrote.Release()
+		failed.Release()
+	}
+	wrote = js.FuncOf(func(js.Value, []js.Value) any {
+		release()
+		if clipboardWrites.Load() == writes {
+			remember(str)
+		}
+		return nil
+	})
+	failed = js.FuncOf(func(js.Value, []js.Value) any {
+		release()
+		return nil
+	})
+	if promise := clipboard.Call("writeText", str); promise.Type() == js.TypeObject {
+		promise.Call("then", wrote, failed)
+		return
+	}
+	release()
 }
 
 // clipboardWrites counts SetClipboardString calls, so a Paste can tell that

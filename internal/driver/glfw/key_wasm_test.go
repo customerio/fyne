@@ -16,13 +16,10 @@ func TestKeyToNameNamesPunctuation(t *testing.T) {
 		browser.KeyApostrophe:   fyne.KeyApostrophe,
 		browser.KeyComma:        fyne.KeyComma,
 		browser.KeyMinus:        fyne.KeyMinus,
-		firefoxKeyMinus:         fyne.KeyMinus,
 		browser.KeyPeriod:       fyne.KeyPeriod,
 		browser.KeySlash:        fyne.KeySlash,
 		browser.KeySemicolon:    fyne.KeySemicolon,
-		firefoxKeySemicolon:     fyne.KeySemicolon,
 		browser.KeyEqual:        fyne.KeyEqual,
-		firefoxKeyEqual:         fyne.KeyEqual,
 		browser.KeyLeftBracket:  fyne.KeyLeftBracket,
 		browser.KeyBackslash:    fyne.KeyBackslash,
 		browser.KeyRightBracket: fyne.KeyRightBracket,
@@ -38,4 +35,6 @@ func TestKeyToNameKeepsLettersDigitsAndNamedKeys(t *testing.T) {
 	assert.Equal(t, fyne.KeyUp, keyToName(browser.KeyUp))
 	assert.Equal(t, fyne.KeyEscape, keyToName(browser.KeyEscape))
 	assert.Equal(t, fyne.KeyUnknown, keyToName(browser.Key(255)))
+	assert.Equal(t, fyne.KeyUnknown, keyToName(browser.Key(173)), "the browser names Firefox's minus, so a raw 173 is another key")
+	assert.Equal(t, fyne.KeyUnknown, keyToName(browser.KeyUnknown))
 }

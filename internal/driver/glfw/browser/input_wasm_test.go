@@ -175,6 +175,40 @@ func TestPunctuationKeySendsItsKeyCodeWithAndWithoutShift(t *testing.T) {
 	}
 }
 
+func TestAppKeyNamesFirefoxPunctuationOnlyOnItsKey(t *testing.T) {
+	assert.Equal(t, KeySemicolon, keyEvent{code: "Semicolon", keyCode: 59, key: ";"}.appKey())
+	assert.Equal(t, KeyEqual, keyEvent{code: "Equal", keyCode: 61, key: "="}.appKey())
+	assert.Equal(t, KeyMinus, keyEvent{code: "Minus", keyCode: 173, key: "-"}.appKey())
+	assert.Equal(t, Key(173), keyEvent{code: "AudioVolumeMute", keyCode: 173, key: "AudioVolumeMute"}.appKey(), "173 is a media key elsewhere")
+}
+
+func TestAppKeyIsUnknownForAnotherLayoutsPunctuation(t *testing.T) {
+	for _, e := range []keyEvent{
+		{code: "BracketLeft", keyCode: 186, key: "ü"},
+		{code: "Minus", keyCode: 219, key: "ß"},
+		{code: "Quote", keyCode: 222, key: "ä"},
+		{code: "Backslash", keyCode: 191, key: "#"},
+		{code: "KeyM", keyCode: 188, key: ";"},
+		{code: "BracketLeft", keyCode: 186, key: "Ü", mods: ModShift},
+	} {
+		assert.Equal(t, KeyUnknown, e.appKey(), "%s typing %s", e.code, e.key)
+	}
+
+	assert.Equal(t, KeyLeftBracket, keyEvent{code: "BracketLeft", keyCode: 219, key: "{", mods: ModShift | ModSuper}.appKey())
+	assert.Equal(t, KeyLeftBracket, keyEvent{code: "BracketLeft", keyCode: 219, key: "“", mods: ModAlt | ModSuper}.appKey(), "Option changes the character, not the key")
+	assert.Equal(t, KeyComma, keyEvent{code: "Comma", keyCode: 188, key: "Unidentified"}.appKey(), "a key name that is no character keeps the keyCode's name")
+}
+
+func TestKeyUnknownPressAndReleaseTypeTheirText(t *testing.T) {
+	w, sent := recordingWindow(t)
+
+	assert.True(t, w.keyDown(keyEvent{code: "BracketLeft", keyCode: 186, key: "ü"}))
+	w.keyUp(keyEvent{code: "BracketLeft", keyCode: 186, key: "ü"})
+
+	assert.Equal(t, []sentKey{{KeyUnknown, Press, 0, "ü"}, {KeyUnknown, Release, 0, ""}}, receive(t, sent, 2))
+	assert.False(t, w.isDown(KeyUnknown))
+}
+
 func TestKeyUpOfAKeyLeftToTheBrowserSendsOnlyModifiers(t *testing.T) {
 	w, sent := recordingWindow(t)
 	paste, modifier := ModControl, KeyLeftControl

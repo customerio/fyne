@@ -10,20 +10,25 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-// fakeClipboard stands in for navigator.clipboard, with a readText whose
-// promise the test settles, and counts the reads.
+// fakeClipboard stands in for navigator.clipboard, with readText and
+// writeText promises the test settles, and counts the reads.
 type fakeClipboard struct {
-	reads           int
-	resolve, reject js.Value
+	reads                     int
+	resolve, reject           js.Value
+	resolveWrite, rejectWrite js.Value
 }
 
-func useFakeClipboard(t *testing.T, readText func(f *fakeClipboard) js.Value) *fakeClipboard {
+func useFakeClipboard(t *testing.T) *fakeClipboard {
 	f := &fakeClipboard{}
 	read := js.FuncOf(func(js.Value, []js.Value) any {
 		f.reads++
-		return readText(f)
+		f.resolve, f.reject = pending()
+		return f.resolve.Get("promise")
 	})
-	write := js.FuncOf(func(js.Value, []js.Value) any { return nil })
+	write := js.FuncOf(func(js.Value, []js.Value) any {
+		f.resolveWrite, f.rejectWrite = pending()
+		return f.resolveWrite.Get("promise")
+	})
 	fake := js.Global().Get("Object").New()
 	fake.Set("readText", read)
 	fake.Set("writeText", write)
@@ -40,28 +45,33 @@ func useFakeClipboard(t *testing.T, readText func(f *fakeClipboard) js.Value) *f
 	return f
 }
 
-// pending returns a promise that stays unsettled until the test calls the
-// resolve or reject it keeps, as readText does while a permission prompt is up.
-func pending(f *fakeClipboard) js.Value {
+// pending returns the resolve and reject of a promise that stays unsettled
+// until the test calls one, as readText does while a permission prompt is up,
+// with the promise kept on resolve as "promise".
+func pending() (resolve, reject js.Value) {
 	executor := js.FuncOf(func(_ js.Value, args []js.Value) any {
-		f.resolve, f.reject = args[0], args[1]
+		resolve, reject = args[0], args[1]
 		return nil
 	})
 	defer executor.Release()
-	return js.Global().Get("Promise").New(executor)
+	promise := js.Global().Get("Promise").New(executor)
+	resolve.Set("promise", promise)
+	return resolve, reject
 }
 
-func pastingWindow(t *testing.T) (*Window, <-chan string) {
-	pasted := make(chan string, 4)
+func targetWindow(t *testing.T) *Window {
 	w := &Window{events: newEventQueue()}
 	t.Cleanup(w.events.close)
-	w.pasteCallback = func(_ *Window, p Paste) {
+	setReadTarget(w)
+	t.Cleanup(func() { dropReadTarget(w) })
+	return w
+}
+
+func reader(pasted chan<- string) func(Paste) {
+	return func(p Paste) {
 		text, _ := p.Text()
 		pasted <- text
 	}
-	setReadTarget(w)
-	t.Cleanup(func() { dropReadTarget(w) })
-	return w, pasted
 }
 
 func waitForPaste(t *testing.T, pasted <-chan string) string {
@@ -84,62 +94,127 @@ func assertNoPaste(t *testing.T, pasted <-chan string) {
 	}
 }
 
-func TestGetClipboardStringNeverWaitsOnAPermissionPrompt(t *testing.T) {
-	f := useFakeClipboard(t, pending)
-	_, pasted := pastingWindow(t)
-
-	assert.Equal(t, "", GetClipboardString(), "returns at once while readText is unsettled")
-	assert.Equal(t, "", GetClipboardString())
-	assert.Equal(t, 1, f.reads, "a read already waiting starts no second one")
-	assertNoPaste(t, pasted)
-
-	f.resolve.Invoke("granted text")
-	assert.Equal(t, "granted text", waitForPaste(t, pasted), "the granted read arrives as a paste")
-	assert.Equal(t, "granted text", GetClipboardString(), "and is then known")
-	assert.Equal(t, 1, f.reads)
+// settle lets the promise callbacks run, because they run only once Go
+// yields to the JavaScript event loop.
+func settle() {
+	time.Sleep(10 * time.Millisecond)
 }
 
-func TestGetClipboardStringTreatsADeniedReadAsEmpty(t *testing.T) {
-	f := useFakeClipboard(t, pending)
-	_, pasted := pastingWindow(t)
+func TestGetClipboardStringIsHonestAndNeverReads(t *testing.T) {
+	f := useFakeClipboard(t)
 
 	assert.Equal(t, "", GetClipboardString())
+	_, ok := KnownClipboardString()
+	assert.False(t, ok, "unknown, not empty")
+	assert.Equal(t, 0, f.reads, "only ReadClipboard asks the browser")
+}
+
+func TestReadClipboardNeverWaitsOnAPermissionPrompt(t *testing.T) {
+	f := useFakeClipboard(t)
+	targetWindow(t)
+	first, latest := make(chan string, 1), make(chan string, 1)
+
+	ReadClipboard(reader(first))
+	ReadClipboard(reader(latest))
+	assert.Equal(t, 1, f.reads, "a read already waiting starts no second one")
+	assertNoPaste(t, latest)
+
+	f.resolve.Invoke("granted text")
+	assert.Equal(t, "granted text", waitForPaste(t, latest), "the latest asker gets the granted read")
+	assertNoPaste(t, first)
+	text, ok := KnownClipboardString()
+	assert.True(t, ok)
+	assert.Equal(t, "granted text", text, "and the page then knows it")
+}
+
+func TestReadClipboardTreatsADeniedReadAsEmpty(t *testing.T) {
+	f := useFakeClipboard(t)
+	targetWindow(t)
+	pasted := make(chan string, 1)
+
+	ReadClipboard(reader(pasted))
 	f.reject.Invoke(js.Global().Get("Error").New("NotAllowedError"))
 	assertNoPaste(t, pasted)
 
-	assert.Equal(t, "", GetClipboardString())
+	ReadClipboard(reader(pasted))
 	assert.Equal(t, 2, f.reads, "a settled read lets the next one ask again")
 }
 
-func TestGetClipboardStringPastesNothingForAnEmptyClipboard(t *testing.T) {
-	f := useFakeClipboard(t, pending)
-	_, pasted := pastingWindow(t)
+func TestReadClipboardPastesNothingForAnEmptyClipboard(t *testing.T) {
+	f := useFakeClipboard(t)
+	targetWindow(t)
+	pasted := make(chan string, 1)
 
-	GetClipboardString()
+	ReadClipboard(reader(pasted))
 	f.resolve.Invoke("")
 	assertNoPaste(t, pasted)
 }
 
-func TestGetClipboardStringAnswersWhatThePageSawUntilItLosesFocus(t *testing.T) {
-	f := useFakeClipboard(t, pending)
-	pastingWindow(t)
+func TestReadClipboardIsDroppedWhenAPasteOrCopyLandedFirst(t *testing.T) {
+	f := useFakeClipboard(t)
+	targetWindow(t)
+	pasted := make(chan string, 1)
 
-	SetClipboardString("copied")
-	assert.Equal(t, "copied", GetClipboardString())
-	newPaste("pasted")
-	assert.Equal(t, "pasted", GetClipboardString())
-	assert.Equal(t, 0, f.reads, "the page's own copy and paste need no read")
+	ReadClipboard(reader(pasted))
+	newPaste("pasted while the prompt was up")
+	f.resolve.Invoke("older")
+	assertNoPaste(t, pasted)
 
 	forgetClipboard()
-	assert.Equal(t, "", GetClipboardString(), "another app may have copied while the page lacked focus")
-	assert.Equal(t, 1, f.reads)
+	ReadClipboard(reader(pasted))
+	SetClipboardString("copied while the prompt was up")
+	f.resolve.Invoke("older")
+	assertNoPaste(t, pasted)
 }
 
-func TestGetClipboardStringWithNoClipboardAPIReturnsEmpty(t *testing.T) {
+func TestSetClipboardStringIsKnownOnlyOnceTheBrowserTakesIt(t *testing.T) {
+	f := useFakeClipboard(t)
+
+	SetClipboardString("copied")
+	_, ok := KnownClipboardString()
+	assert.False(t, ok, "not yet written")
+	f.resolveWrite.Invoke()
+	settle()
+	text, ok := KnownClipboardString()
+	assert.True(t, ok)
+	assert.Equal(t, "copied", text)
+
+	SetClipboardString("refused")
+	f.rejectWrite.Invoke(js.Global().Get("Error").New("NotAllowedError"))
+	settle()
+	_, ok = KnownClipboardString()
+	assert.False(t, ok, "a refused write leaves the clipboard unknown")
+
+	SetClipboardString("first")
+	firstWrite := f.resolveWrite
+	SetClipboardString("second")
+	f.resolveWrite.Invoke()
+	firstWrite.Invoke()
+	settle()
+	text, _ = KnownClipboardString()
+	assert.Equal(t, "second", text, "an earlier write resolving late is not the clipboard")
+}
+
+func TestKnownClipboardIsForgottenWhenThePageLosesFocus(t *testing.T) {
+	useFakeClipboard(t)
+
+	newPaste("pasted")
+	text, ok := KnownClipboardString()
+	assert.True(t, ok)
+	assert.Equal(t, "pasted", text)
+
+	forgetClipboard()
+	_, ok = KnownClipboardString()
+	assert.False(t, ok, "another app may have copied while the page lacked focus")
+}
+
+func TestReadClipboardWithNoClipboardAPIDoesNothing(t *testing.T) {
 	saved := clipboard
 	clipboard = js.Undefined()
 	forgetClipboard()
 	defer func() { clipboard = saved }()
 
+	ReadClipboard(func(Paste) { t.Fatal("delivered") })
+	SetClipboardString("nowhere")
 	assert.Equal(t, "", GetClipboardString())
 }

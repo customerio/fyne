@@ -553,14 +553,6 @@ func keyToName(code browser.Key) fyne.KeyName {
 	return keyCodeToKeyName(punctuation(code))
 }
 
-// Firefox reports these keyCodes for ; = and -, so they are named alongside
-// the 186, 187 and 189 that other browsers report.
-const (
-	firefoxKeySemicolon browser.Key = 59
-	firefoxKeyEqual     browser.Key = 61
-	firefoxKeyMinus     browser.Key = 173
-)
-
 // punctuation returns the character a punctuation key's keyCode prints on a
 // US layout without Shift, because a keyCode stays the same with Shift held.
 func punctuation(key browser.Key) string {
@@ -569,15 +561,15 @@ func punctuation(key browser.Key) string {
 		return "'"
 	case browser.KeyComma:
 		return ","
-	case browser.KeyMinus, firefoxKeyMinus:
+	case browser.KeyMinus:
 		return "-"
 	case browser.KeyPeriod:
 		return "."
 	case browser.KeySlash:
 		return "/"
-	case browser.KeySemicolon, firefoxKeySemicolon:
+	case browser.KeySemicolon:
 		return ";"
-	case browser.KeyEqual, firefoxKeyEqual:
+	case browser.KeyEqual:
 		return "="
 	case browser.KeyLeftBracket:
 		return "["
@@ -721,6 +713,7 @@ func (w *window) create() {
 	}
 
 	w.viewport = win
+	readWindow = w
 
 	if w.view() == nil { // something went wrong above, it will have been logged
 		return

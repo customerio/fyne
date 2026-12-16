@@ -5,6 +5,7 @@ package browser
 import (
 	"strconv"
 	"syscall/js"
+	"unicode/utf8"
 )
 
 // imeKeyCode is the keyCode a browser reports for a key an IME is handling, so
@@ -52,6 +53,49 @@ func (e keyEvent) leftToBrowser(mac bool) bool {
 		isPasteChord(e.keyCode, e.mods, mac)
 }
 
+// usPunctuation is what a US layout types on each punctuation key, plain and
+// shifted, so a key typing something else is known to be another layout's.
+var usPunctuation = map[Key][2]string{
+	KeyApostrophe:   {"'", "\""},
+	KeyComma:        {",", "<"},
+	KeyMinus:        {"-", "_"},
+	KeyPeriod:       {".", ">"},
+	KeySlash:        {"/", "?"},
+	KeySemicolon:    {";", ":"},
+	KeyEqual:        {"=", "+"},
+	KeyLeftBracket:  {"[", "{"},
+	KeyBackslash:    {"\\", "|"},
+	KeyRightBracket: {"]", "}"},
+	KeyGraveAccent:  {"`", "~"},
+}
+
+// Firefox reports these keyCodes for ; = and -, and 173 is also a media key
+// elsewhere, so each counts only on the key its code names.
+var firefoxPunctuation = map[int]struct {
+	code string
+	key  Key
+}{
+	59:  {"Semicolon", KeySemicolon},
+	61:  {"Equal", KeyEqual},
+	173: {"Minus", KeyMinus},
+}
+
+// appKey is the key an event names, KeyUnknown for a punctuation key typing
+// a character outside its US pair, such as German ü or French ;, because the
+// desktop driver names a key by its layout's character, unless Alt is held,
+// because Option and AltGr change the character.
+func (e keyEvent) appKey() Key {
+	key := keyFromCode(e.keyCode, e.location)
+	if ff, ok := firefoxPunctuation[e.keyCode]; ok && e.code == ff.code {
+		key = ff.key
+	}
+	pair, ok := usPunctuation[key]
+	if !ok || e.mods&ModAlt != 0 || utf8.RuneCountInString(e.key) != 1 || e.key == pair[0] || e.key == pair[1] {
+		return key
+	}
+	return KeyUnknown
+}
+
 type keyChange struct {
 	key    Key
 	action Action
@@ -70,7 +114,7 @@ var modifierKeys = []struct {
 // keyDown queues a keydown with its text and reports whether to prevent its
 // default, so the browser still handles a key left to it.
 func (w *Window) keyDown(e keyEvent) bool {
-	key := keyFromCode(e.keyCode, e.location)
+	key := e.appKey()
 	if e.leftToBrowser(isMac) {
 		if w.skippedKeys == nil {
 			w.skippedKeys = make(map[string]bool)
@@ -102,7 +146,7 @@ func (w *Window) keyDown(e keyEvent) bool {
 // keyUp sends no release for a key whose keydown was left to the browser,
 // because the app never saw it pressed.
 func (w *Window) keyUp(e keyEvent) {
-	key := keyFromCode(e.keyCode, e.location)
+	key := e.appKey()
 	if physical := e.physical(); w.skippedKeys[physical] || e.composing || e.keyCode == imeKeyCode {
 		delete(w.skippedKeys, physical)
 		w.queueKeyChanges(w.syncModifiers(e.mods, key), e.mods)
@@ -163,10 +207,15 @@ func (w *Window) sendKeyChanges(changes []keyChange, mods ModifierKey) {
 }
 
 func (w *Window) isDown(k Key) bool {
-	return int(k) < len(w.keys) && w.keys[k] != Release
+	return k >= 0 && int(k) < len(w.keys) && w.keys[k] != Release
 }
 
+// setKey records no state for KeyUnknown or another negative key, because
+// they index nothing.
 func (w *Window) setKey(k Key, a Action) {
+	if k < 0 {
+		return
+	}
 	if need := int(k) + 1; need > len(w.keys) {
 		w.keys = append(w.keys, make([]Action, need-len(w.keys))...)
 	}
