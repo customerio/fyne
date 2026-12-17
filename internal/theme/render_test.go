@@ -13,11 +13,13 @@ func TestRenderingTheme(t *testing.T) {
 	assert.Equal(t, current, CurrentlyRenderingWithFallback(current))
 
 	custom := &simpleTheme{onlyColor: color.White}
-	PushRenderingTheme(custom)
+	PushRenderingTheme(custom, "1")
 	assert.Equal(t, custom, CurrentlyRenderingWithFallback(current))
+	assert.Equal(t, "1", CurrentlyRenderingScope())
 
 	PopRenderingTheme()
 	assert.Equal(t, current, CurrentlyRenderingWithFallback(current))
+	assert.Equal(t, "", CurrentlyRenderingScope())
 }
 
 type simpleTheme struct {

@@ -101,7 +101,7 @@ func (c *Canvas) EnsureMinSize() bool {
 			return
 		}
 		if th, ok := node.Obj().(*container.ThemeOverride); ok {
-			theme.PushRenderingTheme(th.Theme)
+			theme.PushRenderingTheme(th.Theme, cache.WidgetScopeID(th.Content))
 		}
 	}
 	ensureMinSize := func(node *RenderCacheNode, _ fyne.Position) {

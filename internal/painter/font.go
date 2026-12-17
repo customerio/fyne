@@ -25,6 +25,7 @@ import (
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/internal/async"
 	"fyne.io/fyne/v2/internal/cache"
+	intTheme "fyne.io/fyne/v2/internal/theme"
 	"fyne.io/fyne/v2/lang"
 	"fyne.io/fyne/v2/theme"
 )
@@ -143,11 +144,7 @@ func CachedFontFace(style fyne.TextStyle, source fyne.Resource, o fyne.CanvasObj
 		return val
 	}
 
-	id := cacheID{style: style}
-	if o != nil { // for overridden themes get the cache key right
-		id.scope = cache.WidgetScopeID(o)
-	}
-
+	id := cacheID{style: style, scope: scopeOf(o)}
 	val, ok := fontCache.Load(id)
 	if !ok {
 		th := theme.CurrentForWidget(o)
@@ -191,6 +188,18 @@ func CachedFontFace(style fyne.TextStyle, source fyne.Resource, o fyne.CanvasObj
 	}
 
 	return val
+}
+
+// scopeOf returns the theme scope that fonts for o are cached under.
+// An object outside any override is themed by the override being rendered, so it shares that override's scope.
+func scopeOf(o fyne.CanvasObject) string {
+	if o != nil {
+		if scope := cache.WidgetScopeID(o); scope != "" {
+			return scope
+		}
+	}
+
+	return intTheme.CurrentlyRenderingScope()
 }
 
 // ClearFontCache is used to remove cached fonts in the case that we wish to re-load Font faces
@@ -428,10 +437,7 @@ func RenderedTextSize(text string, fontSize float32, style fyne.TextStyle, sourc
 
 // RenderedTextSizeFor measures text in the fonts of the theme scope o is in.
 func RenderedTextSizeFor(o fyne.CanvasObject, text string, fontSize float32, style fyne.TextStyle, source fyne.Resource) (size fyne.Size, baseline float32) {
-	scope := ""
-	if o != nil {
-		scope = cache.WidgetScopeID(o)
-	}
+	scope := scopeOf(o)
 	size, base := cache.GetFontMetrics(text, fontSize, style, source, scope)
 	if base != 0 {
 		return size, base
