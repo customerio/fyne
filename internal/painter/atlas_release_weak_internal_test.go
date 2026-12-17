@@ -36,7 +36,7 @@ func TestTheFacesOfReleasedThemeScopesCanBeCollected(t *testing.T) {
 	releasedItems = nil
 	assert.NotEmpty(t, releasedFaces)
 
-	runtime.GC()
+	runtime.GC() //nolint:revive // the weak pointers show a face was freed only after a collection
 	alive := 0
 	for _, face := range releasedFaces {
 		if face.Value() != nil {

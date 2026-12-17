@@ -30,7 +30,7 @@ var atlasReleases struct {
 }
 
 func addressOf[T any](p *T) uintptr {
-	return uintptr(unsafe.Pointer(p))
+	return uintptr(unsafe.Pointer(p)) //nolint:gosec // an address only, so the record keeps no font alive
 }
 
 // releaseFromAtlases tells every glyph atlas to forget items and faces,
