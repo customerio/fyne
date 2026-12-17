@@ -122,6 +122,7 @@ func (w *Window) Composing() bool {
 }
 
 func (w *Window) pasted(p Paste) {
+	pasteEvents.Add(1)
 	w.events.push(func() {
 		if w.pasteCallback != nil {
 			w.pasteCallback(w, p)
