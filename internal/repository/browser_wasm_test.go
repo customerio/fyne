@@ -182,8 +182,15 @@ func TestBrowserFileRepository_Download(t *testing.T) {
 func TestAddedFileReadsThroughStorage(t *testing.T) {
 	repo := BrowserFiles()
 	repository.Register(BrowserFileScheme, repo)
+	data := make([]byte, 2*droppedChunkSize+123)
+	for i := range data {
+		data[i] = byte(i % 251)
+	}
+	content := uint8Array.New(len(data))
+	js.CopyBytesToJS(content, data)
+	file := js.Global().Get("File").New([]any{content}, "notes and more.txt", map[string]any{"type": "text/plain"})
 
-	u := repo.AddDropped(testBrowserFile("notes and more.txt", "", "dropped"))
+	u := repo.AddDropped(file)
 	assert.Equal(t, BrowserFileScheme, u.Scheme())
 	assert.Equal(t, "notes and more.txt", u.Name())
 	assert.Equal(t, ".txt", u.Extension())
@@ -196,9 +203,13 @@ func TestAddedFileReadsThroughStorage(t *testing.T) {
 
 	r, err := storage.Reader(parsed)
 	require.NoError(t, err)
-	data, err := io.ReadAll(r)
+	assert.Equal(t, "text/plain", r.URI().MimeType())
+	got, err := io.ReadAll(r)
 	require.NoError(t, err)
-	assert.Equal(t, "dropped", string(data))
+	assert.Equal(t, data, got)
+	n, err := r.Read(make([]byte, 1))
+	assert.Zero(t, n)
+	assert.Equal(t, io.EOF, err)
 	assert.NoError(t, r.Close())
 
 	top, err := repo.List(browserFileURI("/"))
@@ -221,6 +232,26 @@ func TestDroppedFilesOfTheSameNameStayDistinct(t *testing.T) {
 	assert.Equal(t, "one", string(data))
 }
 
+func TestDroppedFileIsNotShadowedByAPickedFolder(t *testing.T) {
+	repo := BrowserFiles()
+	repository.Register(BrowserFileScheme, repo)
+
+	u := repo.AddDropped(testBrowserFile("same.txt", "", "dropped"))
+	files := js.Global().Get("Array").New()
+	files.Call("push", testBrowserFile("same.txt", u.Path()[1:], "picked"))
+	repo.AddFolder(files)
+	t.Cleanup(func() {
+		repo.mu.Lock()
+		repo.remove("/dropped")
+		repo.mu.Unlock()
+	})
+
+	r, err := storage.Reader(u)
+	require.NoError(t, err)
+	data, _ := io.ReadAll(r)
+	assert.Equal(t, "dropped", string(data))
+}
+
 func TestDeletedFileIsNoLongerReadable(t *testing.T) {
 	repo := BrowserFiles()
 	repository.Register(BrowserFileScheme, repo)
@@ -233,10 +264,12 @@ func TestDeletedFileIsNoLongerReadable(t *testing.T) {
 	assert.False(t, ok)
 	_, err = repo.Reader(u)
 	assert.Error(t, err)
-	assert.Error(t, repo.Delete(u))
+	assert.ErrorIs(t, repo.Delete(u), storage.ErrNotExists)
 
 	picked := repo.AddFile(testBrowserFile("kept.txt", "", "y"))
-	assert.Error(t, repo.Delete(picked), "a picked file cannot be deleted")
+	err = repo.Delete(picked)
+	assert.Error(t, err, "a picked file cannot be deleted")
+	assert.NotErrorIs(t, err, storage.ErrNotExists)
 	ok, _ = repo.Exists(picked)
 	assert.True(t, ok)
 }

@@ -5,6 +5,7 @@ package repository
 import (
 	"bytes"
 	"errors"
+	"io"
 	"net/url"
 	"path"
 	"sort"
@@ -15,8 +16,12 @@ import (
 	"time"
 
 	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/storage"
 	"fyne.io/fyne/v2/storage/repository"
 )
+
+// droppedChunkSize bounds each read of a dropped file, so a large one is copied in a piece at a time.
+const droppedChunkSize = 1 << 20
 
 var (
 	_ repository.Repository             = (*BrowserFileRepository)(nil)
@@ -152,9 +157,9 @@ func (r *BrowserFileRepository) lookup(u fyne.URI) (file js.Value, isFile, isFol
 	defer r.mu.Unlock()
 
 	p := path.Clean("/" + u.Path())
-	file, isFile = r.files[p]
+	file, isFile = r.dropped[p]
 	if !isFile {
-		file, isFile = r.dropped[p]
+		file, isFile = r.files[p]
 	}
 	_, isFolder = r.folders[p]
 	return file, isFile, isFolder
@@ -170,6 +175,13 @@ func (r *BrowserFileRepository) Exists(u fyne.URI) (bool, error) {
 //
 // The browser has to be waited for to read a file, so this must not be called from an event handler.
 func (r *BrowserFileRepository) Reader(u fyne.URI) (fyne.URIReadCloser, error) {
+	r.mu.Lock()
+	file, isDropped := r.dropped[path.Clean("/"+u.Path())]
+	r.mu.Unlock()
+	if isDropped {
+		return newDroppedReader(file, u), nil
+	}
+
 	file, isFile, _ := r.lookup(u)
 	if !isFile {
 		return nil, repository.ErrOperationNotSupported
@@ -216,6 +228,9 @@ func (r *BrowserFileRepository) Delete(u fyne.URI) error {
 	if _, ok := r.dropped[p]; ok {
 		delete(r.dropped, p)
 		return nil
+	}
+	if _, picked := r.files[p]; !picked && strings.HasPrefix(p, "/dropped/") {
+		return storage.ErrNotExists
 	}
 	return errors.New("files chosen in the browser cannot be deleted")
 }
@@ -373,4 +388,85 @@ func (d *browserDownload) Close() error {
 		js.Global().Get("URL").Call("revokeObjectURL", address)
 	})
 	return nil
+}
+
+// droppedReader reads a dropped file a chunk at a time as it is read, so the whole file is never held.
+// It must not be read from an event handler, because each chunk waits on a promise.
+type droppedReader struct {
+	uri  fyne.URI
+	file js.Value
+	size int
+	off  int
+	buf  []byte
+}
+
+func newDroppedReader(file js.Value, uri fyne.URI) *droppedReader {
+	if mime := file.Get("type").String(); mime != "" {
+		uri = &browserURI{URI: uri, mime: mime}
+	}
+	return &droppedReader{uri: uri, file: file, size: file.Get("size").Int()}
+}
+
+func (r *droppedReader) Read(p []byte) (int, error) {
+	if len(r.buf) == 0 {
+		if r.off >= r.size {
+			return 0, io.EOF
+		}
+		end := min(r.off+droppedChunkSize, r.size)
+		data, err := await(r.file.Call("slice", r.off, end).Call("arrayBuffer"))
+		if err != nil {
+			return 0, err
+		}
+		chunk := uint8Array.New(data)
+		r.buf = make([]byte, chunk.Length())
+		js.CopyBytesToGo(r.buf, chunk)
+		if len(r.buf) == 0 {
+			r.off = r.size
+			return 0, io.EOF
+		}
+		r.off += len(r.buf)
+	}
+	n := copy(p, r.buf)
+	r.buf = r.buf[n:]
+	return n, nil
+}
+
+func (r *droppedReader) Close() error {
+	r.buf = nil
+	return nil
+}
+
+func (r *droppedReader) URI() fyne.URI {
+	return r.uri
+}
+
+// await must not be called from an event handler, because the promise settles only after the handler returns.
+func await(promise js.Value) (js.Value, error) {
+	type result struct {
+		value js.Value
+		err   error
+	}
+	done := make(chan result, 1)
+	then := js.FuncOf(func(_ js.Value, args []js.Value) any {
+		value := js.Undefined()
+		if len(args) > 0 {
+			value = args[0]
+		}
+		done <- result{value: value}
+		return nil
+	})
+	defer then.Release()
+	catch := js.FuncOf(func(_ js.Value, args []js.Value) any {
+		err := errors.New("failed to read the dropped file")
+		if len(args) > 0 && args[0].Truthy() {
+			err = js.Error{Value: args[0]}
+		}
+		done <- result{err: err}
+		return nil
+	})
+	defer catch.Release()
+
+	promise.Call("then", then, catch)
+	res := <-done
+	return res.value, res.err
 }

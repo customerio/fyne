@@ -137,7 +137,8 @@ func (w *window) filesDropped(_ *browser.Window, files js.Value) {
 	})
 }
 
-// holdDropped returns what holds each file in a JavaScript array, so that storage can read it.
+// holdDropped returns a func that records each file of a JavaScript array only
+// when called, so files nothing takes are never held.
 func holdDropped(files js.Value) func() []fyne.URI {
 	return func() []fyne.URI {
 		uris := make([]fyne.URI, files.Length())
