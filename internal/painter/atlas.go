@@ -88,6 +88,8 @@ type GlyphAtlas struct {
 	resets int
 
 	fontGeneration uint64
+	// releasedSeen is how many releases of font scopes this atlas has forgotten.
+	releasedSeen uint64
 
 	// whiteX and whiteY locate a solid 3x3 block, which lets a plain filled
 	// rectangle ride the glyph batch as a quad with a constant texture
@@ -119,6 +121,7 @@ func (a *GlyphAtlas) TextQuads(dst []GlyphQuad, text *canvas.Text, pos fyne.Posi
 			a.whiteOK = false
 		}
 	}
+	a.forgetReleasedFonts()
 	glyphs, ok := a.shape(text, pixScale)
 	if !ok {
 		return dst, false

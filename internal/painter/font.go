@@ -115,6 +115,7 @@ func lookupFaces(t, fallback fyne.Resource, additional []fyne.Resource, family s
 	for _, added := range additional {
 		faces.addFace(loadMeasureFont(added))
 	}
+	faces.loaded = len(faces.faces)
 
 	local := lookupLangFont(family, aspect)
 	if local != nil {
@@ -180,6 +181,7 @@ func CachedFontFace(style fyne.TextStyle, source fyne.Resource, o fyne.CanvasObj
 				faces.addFace(loadMeasureFont(fallback))
 			}
 			faces.fixed = len(faces.faces)
+			faces.loaded = faces.fixed
 		default:
 			faces = lookupFaces(font1, theme.DefaultTextFont(), fallbacks, fontscan.SansSerif, style)
 		}
@@ -217,11 +219,13 @@ func ReleaseFontScope(scope string) {
 		return
 	}
 	var released []*dynamicFontMap
+	var items []*FontCacheItem
 	fontCache.Range(func(id cacheID, item *FontCacheItem) bool {
 		if id.scope == scope {
 			fontCache.Delete(id)
 			if faces, ok := item.Fonts.(*dynamicFontMap); ok {
 				released = append(released, faces)
+				items = append(items, item)
 			}
 		}
 		return true
@@ -234,7 +238,12 @@ func ReleaseFontScope(scope string) {
 	maps.DeleteFunc(shapeCache, func(key shapeKey, _ *shapedString) bool {
 		return slices.Contains(released, key.faces)
 	})
+	var faces []*font.Face
+	for _, m := range released {
+		faces = append(faces, m.faces[:m.loaded]...)
+	}
 	runBufferMut.Unlock()
+	releaseFromAtlases(items, faces)
 }
 
 // DrawString draws a string into an image.
@@ -852,6 +861,7 @@ type dynamicFontMap struct {
 	faces  []*font.Face
 	family string
 	fixed  int // how many of faces were set up with the map, before lookups added any
+	loaded int // how many of faces were loaded for this map alone; the system font map shares the rest between maps
 }
 
 func (d *dynamicFontMap) ResolveFace(r rune) *font.Face {
