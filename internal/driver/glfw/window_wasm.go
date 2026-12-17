@@ -16,8 +16,8 @@ import (
 	"fyne.io/fyne/v2/internal/cache"
 	"fyne.io/fyne/v2/internal/driver/glfw/browser"
 	"fyne.io/fyne/v2/internal/painter/gl"
+	intRepo "fyne.io/fyne/v2/internal/repository"
 	"fyne.io/fyne/v2/internal/scale"
-	"fyne.io/fyne/v2/internal/webfile"
 )
 
 type Cursor struct {
@@ -130,11 +130,22 @@ func (w *window) SetOnDropped(dropped func(pos fyne.Position, items []fyne.URI))
 // shows a page no paths.
 func (w *window) filesDropped(_ *browser.Window, files js.Value) {
 	runOnMain(func() {
-		dropFiles(files.Length(), w.onDropped, func() []fyne.URI { return webfile.AddAll(files) }, func() fyne.Position {
+		dropFiles(files.Length(), w.onDropped, holdDropped(files), func() fyne.Position {
 			w.ensurePositionProcessed()
 			return w.mousePos
 		})
 	})
+}
+
+// holdDropped returns what holds each file in a JavaScript array, so that storage can read it.
+func holdDropped(files js.Value) func() []fyne.URI {
+	return func() []fyne.URI {
+		uris := make([]fyne.URI, files.Length())
+		for i := range uris {
+			uris[i] = intRepo.BrowserFiles().AddDropped(files.Index(i))
+		}
+		return uris
+	}
 }
 
 // cursorEntered takes the hover off whatever the pointer left unless a drag
@@ -624,7 +635,7 @@ func (w *window) keyPressed(viewport *browser.Window, key browser.Key, scancode 
 func (w *window) pasted(_ *browser.Window, p browser.Paste) {
 	files := p.Files()
 	runOnMain(func() {
-		if dropFiles(files.Length(), w.onDropped, func() []fyne.URI { return webfile.AddAll(files) }, w.pastedFilesPosition) {
+		if dropFiles(files.Length(), w.onDropped, holdDropped(files), w.pastedFilesPosition) {
 			return
 		}
 		w.dispatchShortcut(&fyne.ShortcutPaste{Clipboard: pasteClipboard{paste: p}})
@@ -661,9 +672,10 @@ func (w *window) charInput(viewport *browser.Window, char rune) {
 }
 
 func (w *window) focused(_ *browser.Window, focused bool) {
-	runOnMain(func() {
+	// We must not wait on this one, the browser event can happen whilst we are processing other main thread items.
+	runOnMainWithWait(func() {
 		w.processFocused(focused)
-	})
+	}, false)
 }
 
 func (w *window) DetachCurrentContext() {

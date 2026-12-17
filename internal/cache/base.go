@@ -81,6 +81,7 @@ func CleanCanvas(canvas fyne.Canvas) {
 			return true
 		}
 
+		cinfo.replaced.Store(true)
 		canvases.Delete(obj)
 
 		wid, ok := obj.(fyne.Widget)
@@ -91,6 +92,7 @@ func CleanCanvas(canvas fyne.Canvas) {
 		if !ok {
 			return true
 		}
+		rinfo.destroyed.Store(true)
 		rinfo.renderer.Destroy()
 		overrides.Delete(wid)
 		return true
@@ -107,6 +109,7 @@ func ResetThemeCaches() {
 func destroyExpiredCanvases(now time.Time) {
 	canvases.Range(func(obj fyne.CanvasObject, cinfo *canvasInfo) bool {
 		if cinfo.isExpired(now) {
+			cinfo.replaced.Store(true)
 			canvases.Delete(obj)
 			// A widget's override goes with its renderer, but a canvas
 			// primitive has none, so its override goes when it leaves
@@ -126,6 +129,7 @@ func destroyExpiredRenderers(now time.Time) {
 	renderers.Range(func(wid fyne.Widget, rinfo *rendererInfo) bool {
 		if rinfo.isExpired(now) {
 			forgetOverrides(rinfo.renderer.Objects())
+			rinfo.destroyed.Store(true)
 			rinfo.renderer.Destroy()
 			overrides.Delete(wid)
 			renderers.Delete(wid)

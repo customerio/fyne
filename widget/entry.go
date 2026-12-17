@@ -223,7 +223,9 @@ func (e *Entry) CreateRenderer() fyne.WidgetRenderer {
 	}
 
 	if e.ActionItem != nil {
-		objects = append(objects, e.ActionItem)
+		// Keep the transparent input border above the accessory's background.
+		objects[1], objects[2] = objects[2], e.ActionItem
+		objects = append(objects, border)
 	}
 
 	icon := canvas.NewImageFromResource(e.Icon)
@@ -897,23 +899,64 @@ func (e *Entry) typedKeyEnd(provider *RichText) {
 func (e *Entry) deleteWord(right bool) {
 	provider := e.textProvider()
 	cursorRow, cursorCol := e.CursorRow, e.CursorColumn
-
-	// start, end relative to text row
-	start, end := getTextWhitespaceRegion(provider.row(cursorRow), cursorCol, true)
-	if right {
-		start = cursorCol
-	} else {
-		end = cursorCol
-	}
-	if start == -1 || end == -1 {
-		return
-	}
-
-	// convert start, end to absolute text position
 	b := provider.rowBoundary(cursorRow)
-	if b != nil {
-		start += b.docBegin
-		end += b.docBegin
+
+	var start, end int
+	rowLength := provider.rowLength(cursorRow)
+	atBoundary := (!right && cursorCol == 0) || (right && !hasWordAfter(provider.row(cursorRow), cursorCol))
+	if atBoundary {
+		// no word on this row, so delete the rest of the row and the character joining it
+		// to the neighbour row, or the word on the other side if the rows are one wrapped line
+		pos := e.CursorTextOffset()
+		start, end = pos-1, pos
+		if right {
+			start, end = pos, pos+rowLength-cursorCol+1
+		}
+		if start < 0 {
+			return
+		}
+		joined := end <= provider.len()
+		if !joined { // last row, so just the separators up to the end of the text
+			end = provider.len()
+			if start >= end {
+				return
+			}
+		}
+
+		// a word wrap also leaves a gap between the rows (the space it broke on),
+		// so look at the joining character to tell it from a hard line break
+		wrapped := joined && provider.textBetween(end-1, end) != "\n"
+		if wrapped && right {
+			if next := provider.rowBoundary(cursorRow + 1); next != nil {
+				if _, wordEnd := getTextWhitespaceRegion(provider.row(cursorRow+1), 0, true); wordEnd != -1 {
+					end = next.docBegin + wordEnd
+				}
+			}
+		} else if wrapped {
+			if prev := provider.rowBoundary(cursorRow - 1); prev != nil {
+				row := provider.row(cursorRow - 1)
+				if wordStart, _ := getTextWhitespaceRegion(row, len(row), true); wordStart != -1 {
+					start = prev.docBegin + wordStart
+				}
+			}
+		}
+	} else {
+		// start, end relative to text row
+		start, end = getTextWhitespaceRegion(provider.row(cursorRow), cursorCol, true)
+		if right {
+			start = cursorCol
+		} else {
+			end = cursorCol
+		}
+		if start == -1 || end == -1 {
+			return
+		}
+
+		// convert start, end to absolute text position
+		if b != nil {
+			start += b.docBegin
+			end += b.docBegin
+		}
 	}
 
 	erased := provider.deleteFromTo(start, end)
@@ -924,7 +967,11 @@ func (e *Entry) deleteWord(right bool) {
 	})
 
 	if !right {
-		e.CursorColumn = cursorCol - (end - start)
+		if atBoundary {
+			e.CursorRow, e.CursorColumn = e.rowColFromTextPos(start)
+		} else {
+			e.CursorColumn = cursorCol - (end - start)
+		}
 	}
 	e.updateTextAndRefresh(provider.String(), false)
 }
@@ -1802,6 +1849,8 @@ func (r *entryRenderer) Refresh() {
 	if wrapping == fyne.TextWrapOff && scroll == widget.ScrollNone && r.scroll.Content != nil {
 		r.scroll.Hide()
 		r.scroll.Content = nil
+		// The content is moved back to the top, so a stale offset would map later taps onto the wrong line.
+		r.scroll.Offset = fyne.NewPos(0, 0)
 		content.Move(fyne.NewPos(0, inputBorder))
 		content.Resize(entrySize)
 
@@ -2051,6 +2100,11 @@ func (r *entryContentRenderer) updateScrollDirections() {
 	default: // fyne.TextWrapBreak, fyne.TextWrapWord
 		r.content.scroll.Direction = widget.ScrollVerticalOnly
 	}
+
+	// a single line can never scroll vertically, so leave that to any scroller we are inside
+	if !r.content.entry.MultiLine && r.content.scroll.Direction == widget.ScrollBoth {
+		r.content.scroll.Direction = widget.ScrollHorizontalOnly
+	}
 }
 
 // getTextWhitespaceRegion returns the start/end markers for selection highlight on starting from col
@@ -2111,6 +2165,16 @@ func getTextWhitespaceRegion(row []rune, col int, expand bool) (start, end int) 
 		end += endCheck // otherwise include the text slice position
 	}
 	return start, end
+}
+
+// hasWordAfter reports whether any word character follows col in row.
+func hasWordAfter(row []rune, col int) bool {
+	for i := col; i < len(row); i++ {
+		if !isWordSeparator(row[i]) {
+			return true
+		}
+	}
+	return false
 }
 
 func isWordSeparator(r rune) bool {
