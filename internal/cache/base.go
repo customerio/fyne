@@ -86,12 +86,14 @@ func CleanCanvas(canvas fyne.Canvas) {
 
 		wid, ok := obj.(fyne.Widget)
 		if !ok {
+			overrides.Delete(obj)
 			return true
 		}
 		rinfo, ok := renderers.LoadAndDelete(wid)
 		if !ok {
 			return true
 		}
+		forgetOverrides(rinfo.renderer.Objects())
 		rinfo.destroyed.Store(true)
 		rinfo.renderer.Destroy()
 		overrides.Delete(wid)
