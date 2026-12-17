@@ -148,7 +148,7 @@ func TestThemeOverride_RefreshingWithTheSameThemeKeepsItsScope(t *testing.T) {
 // sliceTheme cannot be compared with ==.
 type sliceTheme struct {
 	fyne.Theme
-	fonts []fyne.Resource
+	_ []fyne.Resource
 }
 
 func TestThemeOverride_RefreshingWithANonComparableThemeRescopes(t *testing.T) {
