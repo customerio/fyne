@@ -167,6 +167,23 @@ func TestReadClipboardIsDroppedWhenAPasteOrCopyLandedFirst(t *testing.T) {
 	assertNoPaste(t, pasted)
 }
 
+func TestReadClipboardIsDroppedAfterANewerPasteEvenOnceThePageLostFocus(t *testing.T) {
+	f := useFakeClipboard(t)
+	w := targetWindow(t)
+	pasted := make(chan string, 1)
+
+	ReadClipboard(reader(pasted))
+	w.pasted(newPaste("pasted while the prompt was up"))
+	forgetClipboard()
+	f.resolve.Invoke("older")
+	assertNoPaste(t, pasted)
+
+	ReadClipboard(reader(pasted))
+	forgetClipboard()
+	f.resolve.Invoke("granted text")
+	assert.Equal(t, "granted text", waitForPaste(t, pasted), "a read with no newer paste is still delivered")
+}
+
 func TestSetClipboardStringIsKnownOnlyOnceTheBrowserTakesIt(t *testing.T) {
 	f := useFakeClipboard(t)
 

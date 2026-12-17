@@ -79,7 +79,8 @@ func KnownClipboardString() (string, bool) {
 // ReadClipboard asks the browser for the clipboard without waiting, and gives
 // deliver its text on the window's event queue if the browser grants it, the
 // clipboard holds text, and no paste or copy landed meanwhile, because the
-// page then already holds a newer clipboard than the read's.
+// page then already holds a newer clipboard than the read's, and the newer
+// paste was the one the person asked for.
 func ReadClipboard(deliver func(Paste)) {
 	known.Lock()
 	known.deliver = deliver
@@ -88,7 +89,7 @@ func ReadClipboard(deliver func(Paste)) {
 		return
 	}
 
-	writes := clipboardWrites.Load()
+	writes, pastes := clipboardWrites.Load(), pasteEvents.Load()
 	var read, failed js.Func
 	done := func() {
 		reading.Store(false)
@@ -103,7 +104,7 @@ func ReadClipboard(deliver func(Paste)) {
 		text := args[0].String()
 		known.Lock()
 		w, deliver := known.target, known.deliver
-		stale := known.valid || clipboardWrites.Load() != writes
+		stale := known.valid || clipboardWrites.Load() != writes || pasteEvents.Load() != pastes
 		known.deliver = nil
 		known.Unlock()
 		if w == nil || deliver == nil || stale {
@@ -159,6 +160,10 @@ func SetClipboardString(str string) {
 // clipboardWrites counts SetClipboardString calls, so a Paste can tell that
 // the clipboard changed after its event.
 var clipboardWrites atomic.Uint64
+
+// pasteEvents counts paste events, so a read pending since before one is not
+// delivered after it, even once the page has lost focus.
+var pasteEvents atomic.Uint64
 
 // Paste is the text of one paste event, which stands in for the clipboard
 // until the clipboard is next written, so the paste it triggers reads it
