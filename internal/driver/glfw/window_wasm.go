@@ -537,11 +537,47 @@ func keyCodeToKeyName(code string) fyne.KeyName {
 	return fyne.KeyUnknown
 }
 
+// keyToName names a punctuation key by the character its keyCode prints
+// unshifted, through the desktop's keyCodeToKeyName, so ⌘⇧[ names
+// KeyLeftBracket as glfw's unshifted key name does there.
 func keyToName(code browser.Key) fyne.KeyName {
 	if ret := glfwKeyToKeyName(code); ret != fyne.KeyUnknown {
 		return ret
 	}
-	return convertASCII(code)
+	if ret := convertASCII(code); ret != fyne.KeyUnknown {
+		return ret
+	}
+	return keyCodeToKeyName(punctuation(code))
+}
+
+// punctuation returns the character a punctuation key's keyCode prints on a
+// US layout without Shift, because a keyCode stays the same with Shift held.
+func punctuation(key browser.Key) string {
+	switch key {
+	case browser.KeyApostrophe:
+		return "'"
+	case browser.KeyComma:
+		return ","
+	case browser.KeyMinus:
+		return "-"
+	case browser.KeyPeriod:
+		return "."
+	case browser.KeySlash:
+		return "/"
+	case browser.KeySemicolon:
+		return ";"
+	case browser.KeyEqual:
+		return "="
+	case browser.KeyLeftBracket:
+		return "["
+	case browser.KeyBackslash:
+		return "\\"
+	case browser.KeyRightBracket:
+		return "]"
+	case browser.KeyGraveAccent:
+		return "`"
+	}
+	return ""
 }
 
 func convertAction(action browser.Action) action {
@@ -674,6 +710,7 @@ func (w *window) create() {
 	}
 
 	w.viewport = win
+	readWindow = w
 
 	if w.view() == nil { // something went wrong above, it will have been logged
 		return

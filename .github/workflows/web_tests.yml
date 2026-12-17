@@ -30,6 +30,8 @@ jobs:
           exec_js="$(go env GOROOT)/lib/wasm/go_js_wasm_exec"
           [ -x "$exec_js" ] || exec_js="$(go env GOROOT)/misc/wasm/go_js_wasm_exec"
           go test -exec="$exec_js" ./internal/driver/glfw/browser/
+          # no_glfw leaves out the desktop window tests, which need a native window, so the web driver's own tests run.
+          go test -tags no_glfw -exec="$exec_js" ./internal/driver/glfw/
 
       # A web build starts with no emoji font and may leave out the text fonts, so both are tested as they are built.
       # The ci tag leaves out the tests that need system fonts, as in platform_tests.yml, because the runner has none for Hangul.

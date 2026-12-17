@@ -1063,13 +1063,9 @@ func (e *Entry) pasteFromClipboard(clipboard fyne.Clipboard) {
 	e.syncSelectable()
 	text := clipboard.Content()
 	if text == "" {
-		changed := e.sel.selecting && e.eraseSelection()
-
-		if changed {
-			e.Refresh()
-		}
-
-		return // Nothing to paste into the text content.
+		// The selection stays, because a web clipboard answers "" while it
+		// waits on the browser and pasting it would only erase the selection.
+		return
 	}
 
 	if !e.MultiLine {
