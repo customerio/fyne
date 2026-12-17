@@ -1,6 +1,8 @@
 package container
 
 import (
+	"reflect"
+
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/internal/cache"
 	"fyne.io/fyne/v2/internal/painter"
@@ -19,8 +21,10 @@ type ThemeOverride struct {
 	Content fyne.CanvasObject
 	Theme   fyne.Theme
 
-	holder *fyne.Container
-	scope  string
+	holder      *fyne.Container
+	scope       string
+	scopeTheme  fyne.Theme
+	scopeMobile bool
 
 	mobile bool
 }
@@ -61,11 +65,23 @@ func (t *ThemeOverride) Refresh() {
 	t.BaseWidget.Refresh()
 }
 
-// rescope gives the content a fresh scope, as the theme may have changed, and frees the old scope's faces.
+// rescope themes the content, giving it a fresh scope and freeing the old scope's faces only when the theme has
+// changed, as every new scope re-shapes and re-rasterises its text.
 func (t *ThemeOverride) rescope() {
+	if t.scope != "" && t.scopeMobile == t.mobile && sameTheme(t.scopeTheme, t.Theme) {
+		cache.OverrideThemeInScope(t.Content, addFeatures(t.Theme, t), t.scope)
+		return
+	}
+
 	old := t.scope
 	t.scope = cache.OverrideTheme(t.Content, addFeatures(t.Theme, t))
+	t.scopeTheme, t.scopeMobile = t.Theme, t.mobile
 	painter.ReleaseFontScope(old)
+}
+
+// sameTheme compares with == only when that cannot panic on a non-comparable value.
+func sameTheme(a, b fyne.Theme) bool {
+	return reflect.ValueOf(a).Comparable() && reflect.ValueOf(b).Comparable() && a == b
 }
 
 // SetDeviceIsMobile allows a ThemeOverride container to shape the contained widgets as a mobile device.
@@ -108,14 +124,14 @@ func (r *overrideRenderer) Destroy() {
 }
 
 func (r *overrideRenderer) Layout(s fyne.Size) {
-	intTheme.PushRenderingTheme(r.parent.Theme)
+	intTheme.PushRenderingTheme(r.parent.Theme, r.parent.scope)
 	defer intTheme.PopRenderingTheme()
 
 	r.parent.holder.Resize(s)
 }
 
 func (r *overrideRenderer) MinSize() fyne.Size {
-	intTheme.PushRenderingTheme(r.parent.Theme)
+	intTheme.PushRenderingTheme(r.parent.Theme, r.parent.scope)
 	defer intTheme.PopRenderingTheme()
 
 	return r.parent.Content.MinSize()
