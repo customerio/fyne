@@ -113,8 +113,10 @@ func (d *gLDriver) runGL() (quitEarly bool) {
 	if !running.CompareAndSwap(false, true) {
 		return false
 	}
-	if d.quitBeforeRun {
+	if d.quitBeforeRun.Load() {
 		running.Store(false)
+		// Later DoAndWait callers then run on their own goroutine instead of waiting on a loop that never starts.
+		funcQueue.stop()
 		return true
 	}
 

@@ -37,9 +37,12 @@ func init() {
 // TestMain makes sure that our driver is running on the main thread.
 // This must be done for some of our tests to function correctly.
 func TestMain(m *testing.M) {
-	if os.Getenv(quitBeforeRunEnv) != "" {
+	if mode := os.Getenv(quitBeforeRunEnv); mode != "" {
 		d.Quit()
 		d.Run()
+		if mode == quitBeforeRunDoAndWait {
+			os.Exit(doAndWaitAfterQuitBeforeRun())
+		}
 		os.Exit(0)
 	}
 

@@ -10,6 +10,7 @@ import (
 	"image/png"
 	"os"
 	"runtime"
+	"sync/atomic"
 
 	"github.com/fyne-io/image/ico"
 
@@ -44,7 +45,7 @@ type gLDriver struct {
 	initialized bool
 	done        chan struct{}
 
-	quitBeforeRun bool
+	quitBeforeRun atomic.Bool
 
 	animation animation.Runner
 
@@ -107,13 +108,13 @@ func (d *gLDriver) Quit() {
 		}
 	}
 
+	// Stored before the CAS so that a runGL racing this either sees the flag or is stopped by the CAS.
+	d.quitBeforeRun.Store(true)
 	// Only call close once to avoid panic.
 	if running.CompareAndSwap(true, false) {
 		close(d.done)
 		funcQueue.signalQuit()
-		return
 	}
-	d.quitBeforeRun = true
 }
 
 func (*gLDriver) RenderedTextSize(text string, textSize float32, style fyne.TextStyle, source fyne.Resource) (size fyne.Size, baseline float32) {
@@ -127,7 +128,10 @@ func (d *gLDriver) Run() {
 
 	go d.catchTerm()
 	if quitEarly := d.runGL(); quitEarly {
-		return
+		// Only an app driven by this driver has set up a lifecycle queue to drain.
+		if a := fyne.CurrentApp(); a == nil || a.Driver() != d {
+			return
+		}
 	}
 
 	// Ensure lifecycle events run to completion before the app exits

@@ -138,11 +138,33 @@ func Test_gLDriver_AbsolutePositionForObject(t *testing.T) {
 	}
 }
 
-const quitBeforeRunEnv = "FYNE_TEST_QUIT_BEFORE_RUN"
+const (
+	quitBeforeRunEnv       = "FYNE_TEST_QUIT_BEFORE_RUN"
+	quitBeforeRunDoAndWait = "doandwait"
+)
 
 func TestGLDriver_QuitBeforeRun(t *testing.T) {
+	runQuitBeforeRun(t, "1")
+}
+
+func TestGLDriver_QuitBeforeRun_DoAndWaitReturns(t *testing.T) {
+	runQuitBeforeRun(t, quitBeforeRunDoAndWait)
+}
+
+func doAndWaitAfterQuitBeforeRun() int {
+	ran := make(chan struct{})
+	go d.DoFromGoroutine(func() { close(ran) }, true)
+	select {
+	case <-ran:
+		return 0
+	case <-time.After(5 * time.Second):
+		return 1
+	}
+}
+
+func runQuitBeforeRun(t *testing.T, mode string) {
 	cmd := exec.Command(os.Args[0], "-test.run=^$") //nolint:gosec
-	cmd.Env = append(os.Environ(), quitBeforeRunEnv+"=1")
+	cmd.Env = append(os.Environ(), quitBeforeRunEnv+"="+mode)
 	out := &bytes.Buffer{}
 	cmd.Stdout, cmd.Stderr = out, out
 	require.NoError(t, cmd.Start())
