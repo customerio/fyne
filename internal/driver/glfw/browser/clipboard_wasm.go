@@ -23,6 +23,8 @@ var known struct {
 	// deliver gets the text of the read in flight, and is the latest asker's,
 	// because a read waiting on a prompt answers whoever asked last.
 	deliver func(Paste)
+	// asked is the pastes and copies so far when deliver asked.
+	asked clipboardChanges
 }
 
 func remember(text string) {
@@ -76,47 +78,69 @@ func KnownClipboardString() (string, bool) {
 	return known.text, known.valid
 }
 
+// clipboardChanges counts the pastes and copies so far, so a read can tell
+// whether one landed since it was asked for.
+type clipboardChanges struct {
+	writes, pastes uint64
+}
+
+func currentClipboardChanges() clipboardChanges {
+	return clipboardChanges{writes: clipboardWrites.Load(), pastes: pasteEvents.Load()}
+}
+
 // ReadClipboard asks the browser for the clipboard without waiting, and gives
 // deliver its text on the window's event queue if the browser grants it, the
-// clipboard holds text, and no paste or copy landed meanwhile, because the
-// page then already holds a newer clipboard than the read's.
+// clipboard holds text, and no paste or copy landed since it was asked for,
+// because the page then already holds a newer clipboard than the read's, and
+// the newer paste was the one the person asked for.
 func ReadClipboard(deliver func(Paste)) {
+	asked := currentClipboardChanges()
 	known.Lock()
-	known.deliver = deliver
+	known.deliver, known.asked = deliver, asked
 	known.Unlock()
 	if !clipboard.Truthy() || clipboard.Get("readText").IsUndefined() || !reading.CompareAndSwap(false, true) {
 		return
 	}
+	readClipboard(asked)
+}
 
-	writes := clipboardWrites.Load()
+// readClipboard starts a readText for an asker who asked at since. When it
+// settles after a newer paste or copy, an asker who asked after that change
+// gets a read of their own, because this one's text may be older than theirs.
+func readClipboard(since clipboardChanges) {
 	var read, failed js.Func
-	done := func() {
-		reading.Store(false)
+	settled := func(text string) {
 		read.Release()
 		failed.Release()
-	}
-	read = js.FuncOf(func(_ js.Value, args []js.Value) any {
-		defer done()
-		if len(args) == 0 || args[0].Type() != js.TypeString || args[0].String() == "" {
-			return nil
-		}
-		text := args[0].String()
 		known.Lock()
-		w, deliver := known.target, known.deliver
-		stale := known.valid || clipboardWrites.Load() != writes
-		known.deliver = nil
+		w, deliver, asked := known.target, known.deliver, known.asked
+		now := currentClipboardChanges()
+		fresh := !known.valid && now == since
+		again := !fresh && deliver != nil && !known.valid && asked == now && asked != since
+		if !again {
+			known.deliver = nil
+			reading.Store(false)
+		}
 		known.Unlock()
-		if w == nil || deliver == nil || stale {
-			return nil
+		if again {
+			readClipboard(asked)
+			return
+		}
+		if text == "" || w == nil || deliver == nil || !fresh {
+			return
 		}
 		w.events.push(func() { deliver(newPaste(text)) })
+	}
+	read = js.FuncOf(func(_ js.Value, args []js.Value) any {
+		if len(args) == 0 || args[0].Type() != js.TypeString {
+			settled("")
+			return nil
+		}
+		settled(args[0].String())
 		return nil
 	})
 	failed = js.FuncOf(func(js.Value, []js.Value) any {
-		known.Lock()
-		known.deliver = nil
-		known.Unlock()
-		done() // denied, or outside a user gesture, which is the same as empty
+		settled("") // denied, or outside a user gesture, which is the same as empty
 		return nil
 	})
 	clipboard.Call("readText").Call("then", read, failed)
@@ -159,6 +183,10 @@ func SetClipboardString(str string) {
 // clipboardWrites counts SetClipboardString calls, so a Paste can tell that
 // the clipboard changed after its event.
 var clipboardWrites atomic.Uint64
+
+// pasteEvents counts paste events, so a read pending since before one is not
+// delivered after it, even once the page has lost focus.
+var pasteEvents atomic.Uint64
 
 // Paste is the text of one paste event, which stands in for the clipboard
 // until the clipboard is next written, so the paste it triggers reads it
