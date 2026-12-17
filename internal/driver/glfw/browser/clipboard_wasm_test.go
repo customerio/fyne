@@ -179,9 +179,47 @@ func TestReadClipboardIsDroppedAfterANewerPasteEvenOnceThePageLostFocus(t *testi
 	assertNoPaste(t, pasted)
 
 	ReadClipboard(reader(pasted))
-	forgetClipboard()
 	f.resolve.Invoke("granted text")
 	assert.Equal(t, "granted text", waitForPaste(t, pasted), "a read with no newer paste is still delivered")
+}
+
+func TestReadClipboardAskedAfterANewerPasteReadsAgain(t *testing.T) {
+	f := useFakeClipboard(t)
+	w := targetWindow(t)
+	first, latest := make(chan string, 1), make(chan string, 1)
+
+	ReadClipboard(reader(first))
+	w.pasted(newPaste("pasted while the prompt was up"))
+	forgetClipboard()
+	ReadClipboard(reader(latest))
+	f.resolve.Invoke("older")
+	settle()
+	assert.Equal(t, 2, f.reads, "the stale read starts a fresh one for the latest asker")
+	assertNoPaste(t, latest)
+
+	f.resolve.Invoke("current")
+	assert.Equal(t, "current", waitForPaste(t, latest))
+	assertNoPaste(t, first)
+	assert.Equal(t, 2, f.reads)
+}
+
+func TestReadClipboardAskedAfterANewerCopyReadsAgain(t *testing.T) {
+	f := useFakeClipboard(t)
+	targetWindow(t)
+	first, latest := make(chan string, 1), make(chan string, 1)
+
+	ReadClipboard(reader(first))
+	SetClipboardString("copied while the prompt was up")
+	ReadClipboard(reader(latest))
+	f.resolve.Invoke("older")
+	settle()
+	assert.Equal(t, 2, f.reads, "the stale read starts a fresh one for the latest asker")
+	assertNoPaste(t, latest)
+
+	f.resolve.Invoke("current")
+	assert.Equal(t, "current", waitForPaste(t, latest))
+	assertNoPaste(t, first)
+	assert.Equal(t, 2, f.reads)
 }
 
 func TestSetClipboardStringIsKnownOnlyOnceTheBrowserTakesIt(t *testing.T) {
