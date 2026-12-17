@@ -6,6 +6,7 @@ import (
 	"context"
 	_ "image/png" // for the icon
 	"sync"
+	"syscall/js"
 	"time"
 
 	"fyne.io/fyne/v2"
@@ -13,41 +14,41 @@ import (
 	"fyne.io/fyne/v2/driver/desktop"
 	"fyne.io/fyne/v2/internal"
 	"fyne.io/fyne/v2/internal/cache"
+	"fyne.io/fyne/v2/internal/driver/glfw/browser"
 	"fyne.io/fyne/v2/internal/painter/gl"
 	"fyne.io/fyne/v2/internal/scale"
-
-	"github.com/fyne-io/glfw-js"
+	"fyne.io/fyne/v2/internal/webfile"
 )
 
 type Cursor struct {
 	JSName string
 }
 
-type monitor = glfw.Monitor
+type monitor = browser.Monitor
 
 const defaultTitle = "Fyne Application"
 
 // Input modes.
 const (
-	CursorMode             glfw.InputMode = glfw.CursorMode
-	StickyKeysMode         glfw.InputMode = glfw.StickyKeysMode
-	StickyMouseButtonsMode glfw.InputMode = glfw.StickyMouseButtonsMode
-	LockKeyMods            glfw.InputMode = glfw.LockKeyMods
-	RawMouseMotion         glfw.InputMode = glfw.RawMouseMotion
+	CursorMode             browser.InputMode = browser.CursorMode
+	StickyKeysMode         browser.InputMode = browser.StickyKeysMode
+	StickyMouseButtonsMode browser.InputMode = browser.StickyMouseButtonsMode
+	LockKeyMods            browser.InputMode = browser.LockKeyMods
+	RawMouseMotion         browser.InputMode = browser.RawMouseMotion
 )
 
 // Cursor mode values.
 const (
-	CursorNormal   int = glfw.CursorNormal
-	CursorHidden   int = glfw.CursorHidden
-	CursorDisabled int = glfw.CursorDisabled
+	CursorNormal   int = browser.CursorNormal
+	CursorHidden   int = browser.CursorHidden
+	CursorDisabled int = browser.CursorDisabled
 )
 
 // Declare conformity to Window interface
 var _ fyne.Window = (*window)(nil)
 
 type window struct {
-	viewport  *glfw.Window
+	viewport  *browser.Window
 	frame     presentGate
 	created   bool
 	decorate  bool
@@ -60,6 +61,13 @@ type window struct {
 	title    string
 	icon     fyne.Resource
 	mainmenu *fyne.MainMenu
+
+	announcedFocus fyne.Focusable
+	focusName      string
+	focusSpeech    string
+	mirrored       []browser.MirrorNode
+	mirrorHandled  bool
+	mirrorActing   bool
 
 	master                          bool
 	fullScreen, fullScreenSecondary bool
@@ -81,9 +89,13 @@ type window struct {
 
 	// cursorPosition, when set, reports where the cursor is, for tests.
 	cursorPosition func() (xpos, ypos float64, ok bool)
+	// pointerInjected is set while the pointer is where InjectMouseMove put
+	// it, which the OS cursor does not follow.
+	pointerInjected bool
 
 	onClosed           func()
 	onCloseIntercepted func()
+	onDropped          func(pos fyne.Position, items []fyne.URI)
 
 	menuTogglePending       fyne.KeyName
 	menuDeactivationPending fyne.KeyName
@@ -111,7 +123,80 @@ func (w *window) CenterOnScreen() {
 }
 
 func (w *window) SetOnDropped(dropped func(pos fyne.Position, items []fyne.URI)) {
-	// FIXME: not implemented yet
+	w.onDropped = dropped
+}
+
+// filesDropped gives the files as URIs that storage reads, because a browser
+// shows a page no paths.
+func (w *window) filesDropped(_ *browser.Window, files js.Value) {
+	runOnMain(func() {
+		dropFiles(files.Length(), w.onDropped, func() []fyne.URI { return webfile.AddAll(files) }, func() fyne.Position {
+			w.ensurePositionProcessed()
+			return w.mousePos
+		})
+	})
+}
+
+// cursorEntered takes the hover off whatever the pointer left unless a drag
+// is running, because no mouse move follows the pointer out of the page.
+func (w *window) cursorEntered(_ *browser.Window, entered bool) {
+	if entered {
+		return
+	}
+	runOnMain(func() {
+		if w.mouseButton != 0 || w.mouseDragged != nil {
+			return
+		}
+		w.mousePosUpdateProcessed = true
+		w.mouseOut()
+	})
+}
+
+// pastedFilesPosition puts pasted files on the focused object, because a
+// paste goes to what has focus, or on the pointer when nothing has focus.
+func (w *window) pastedFilesPosition() fyne.Position {
+	obj, ok := w.canvas.Focused().(fyne.CanvasObject)
+	if !ok {
+		w.ensurePositionProcessed()
+		return w.mousePos
+	}
+	pos := w.driver.AbsolutePositionForObject(obj)
+	size := obj.Size()
+	return fyne.NewPos(pos.X+size.Width/2, pos.Y+size.Height/2)
+}
+
+// placeTextInputCaret puts the browser's input textarea on the focused
+// widget's text caret, so an IME opens its candidate window there.
+func (w *window) placeTextInputCaret() {
+	view := w.view()
+	if view == nil {
+		return
+	}
+	pos, size, ok := caretOf(w.canvas.Focused(), w.driver.AbsolutePositionForObject)
+	if !ok {
+		return
+	}
+	view.SetTextInputCaret(
+		float64(scale.ToScreenCoordinate(w.canvas, pos.X)),
+		float64(scale.ToScreenCoordinate(w.canvas, pos.Y)),
+		float64(scale.ToScreenCoordinate(w.canvas, size.Height)),
+	)
+}
+
+// placeTextInputCaretAfterPaint runs before the frame wait, so a composition
+// starting during the wait opens at the caret just painted, and leaves an open
+// composition alone, because WebKit may commit or cancel it when it moves.
+func (w *window) placeTextInputCaretAfterPaint() {
+	if view := w.view(); view == nil || view.Composing() {
+		return
+	}
+	w.placeTextInputCaret()
+}
+
+// compositionStarted re-places the textarea because an IME's keydown is left
+// to the browser, so no key handler moved it after the caret last moved.
+func (w *window) compositionStarted(_ *browser.Window) {
+	runOnMain(w.placeTextInputCaret)
 }
 
 func (w *window) doCenterOnScreen() {
@@ -135,11 +220,11 @@ func (w *window) fitContent() {
 }
 
 func (w *window) getMonitorForWindow() *monitor {
-	return glfw.GetPrimaryMonitor()
+	return browser.GetPrimaryMonitor()
 }
 
 func (w *window) getSecondaryMonitor() *monitor {
-	return glfw.GetPrimaryMonitor()
+	return browser.GetPrimaryMonitor()
 }
 
 func scaleForDpi(xdpi int) float32 {
@@ -162,30 +247,31 @@ func (w *window) detectScale() float32 {
 	return scaleForDpi(int(96))
 }
 
-func (w *window) moved(_ *glfw.Window, x, y int) {
+func (w *window) moved(_ *browser.Window, x, y int) {
 	runOnMain(func() {
 		w.processMoved(x, y)
 	})
 }
 
-func (w *window) resized(_ *glfw.Window, width, height int) {
+func (w *window) resized(_ *browser.Window, width, height int) {
 	runOnMain(func() {
 		w.canvas.scale = w.calculatedScale()
 		w.processResized(width, height)
+		w.placeTextInputCaret()
 	})
 }
 
-func (w *window) frameSized(_ *glfw.Window, width, height int) {
+func (w *window) frameSized(_ *browser.Window, width, height int) {
 	runOnMain(func() {
 		w.processFrameSized(width, height)
 	})
 }
 
-func (w *window) refresh(_ *glfw.Window) {
+func (w *window) refresh(_ *browser.Window) {
 	runOnMain(w.processRefresh)
 }
 
-func (w *window) closed(viewport *glfw.Window) {
+func (w *window) closed(viewport *browser.Window) {
 	runOnMain(func() {
 		viewport.SetShouldClose(false) // reset the closed flag until we check the veto in processClosed
 
@@ -230,34 +316,42 @@ func (w *window) SetCursor(cursor *Cursor) {
 func (w *window) setCustomCursor(rawCursor *Cursor, isCustomCursor bool) {
 }
 
-func (w *window) mouseMoved(_ *glfw.Window, xpos, ypos float64) {
+func (w *window) mouseMoved(_ *browser.Window, xpos, ypos float64) {
+	w.pointerInjected = false
 	w.newMousePosX = w.scaleInput(xpos)
 	w.newMousePosY = w.scaleInput(ypos)
 	w.mousePosUpdateProcessed = false
 }
 
-func (w *window) mouseClicked(viewport *glfw.Window, btn glfw.MouseButton, action glfw.Action, mods glfw.ModifierKey) {
+func (w *window) mouseClicked(viewport *browser.Window, btn browser.MouseButton, action browser.Action, mods browser.ModifierKey) {
 	runOnMain(func() {
 		button, modifiers := convertMouseButton(btn, mods)
 		mouseAction := convertAction(action)
 
 		w.processMouseClicked(button, mouseAction, modifiers)
+		if mouseAction == release {
+			// The click may have moved or replaced what is under a pointer
+			// that has not moved, so the next frame finds what it hovers.
+			w.mousePosUpdateProcessed = false
+		}
+		w.placeTextInputCaret()
 	})
 }
 
-func (w *window) mouseScrolled(viewport *glfw.Window, xoff, yoff float64) {
+func (w *window) mouseScrolled(viewport *browser.Window, xoff, yoff float64) {
 	runOnMain(func() {
 		if xoff == 0 &&
-			(viewport.GetKey(glfw.KeyLeftShift) == glfw.Press ||
-				viewport.GetKey(glfw.KeyRightShift) == glfw.Press) {
+			(viewport.GetKey(browser.KeyLeftShift) == browser.Press ||
+				viewport.GetKey(browser.KeyRightShift) == browser.Press) {
 			xoff, yoff = yoff, xoff
 		}
 
 		w.processMouseScrolled(xoff, yoff)
+		w.placeTextInputCaret()
 	})
 }
 
-func convertMouseButton(btn glfw.MouseButton, mods glfw.ModifierKey) (desktop.MouseButton, fyne.KeyModifier) {
+func convertMouseButton(btn browser.MouseButton, mods browser.ModifierKey) (desktop.MouseButton, fyne.KeyModifier) {
 	modifier := desktopModifier(mods)
 	rightClick := false
 	if isMacOSRuntime() {
@@ -272,14 +366,14 @@ func convertMouseButton(btn glfw.MouseButton, mods glfw.ModifierKey) (desktop.Mo
 	}
 
 	switch btn {
-	case glfw.MouseButton1:
+	case browser.MouseButton1:
 		if rightClick {
 			return desktop.MouseButtonSecondary, modifier
 		}
 		return desktop.MouseButtonPrimary, modifier
-	case glfw.MouseButton2:
+	case browser.MouseButton2:
 		return desktop.MouseButtonSecondary, modifier
-	case glfw.MouseButton3:
+	case browser.MouseButton3:
 		return desktop.MouseButtonTertiary, modifier
 	default:
 		return 0, modifier
@@ -287,113 +381,113 @@ func convertMouseButton(btn glfw.MouseButton, mods glfw.ModifierKey) (desktop.Mo
 }
 
 //gocyclo:ignore
-func glfwKeyToKeyName(key glfw.Key) fyne.KeyName {
+func glfwKeyToKeyName(key browser.Key) fyne.KeyName {
 	switch key {
 	// numbers - lookup by code to avoid AZERTY using the symbol name instead of number
-	case glfw.Key0, glfw.KeyKP0:
+	case browser.Key0, browser.KeyKP0:
 		return fyne.Key0
-	case glfw.Key1, glfw.KeyKP1:
+	case browser.Key1, browser.KeyKP1:
 		return fyne.Key1
-	case glfw.Key2, glfw.KeyKP2:
+	case browser.Key2, browser.KeyKP2:
 		return fyne.Key2
-	case glfw.Key3, glfw.KeyKP3:
+	case browser.Key3, browser.KeyKP3:
 		return fyne.Key3
-	case glfw.Key4, glfw.KeyKP4:
+	case browser.Key4, browser.KeyKP4:
 		return fyne.Key4
-	case glfw.Key5, glfw.KeyKP5:
+	case browser.Key5, browser.KeyKP5:
 		return fyne.Key5
-	case glfw.Key6, glfw.KeyKP6:
+	case browser.Key6, browser.KeyKP6:
 		return fyne.Key6
-	case glfw.Key7, glfw.KeyKP7:
+	case browser.Key7, browser.KeyKP7:
 		return fyne.Key7
-	case glfw.Key8, glfw.KeyKP8:
+	case browser.Key8, browser.KeyKP8:
 		return fyne.Key8
-	case glfw.Key9, glfw.KeyKP9:
+	case browser.Key9, browser.KeyKP9:
 		return fyne.Key9
 
 	// non-printable
-	case glfw.KeyEscape:
+	case browser.KeyEscape:
 		return fyne.KeyEscape
-	case glfw.KeyEnter:
+	case browser.KeyEnter:
 		return fyne.KeyReturn
-	case glfw.KeyTab:
+	case browser.KeyTab:
 		return fyne.KeyTab
-	case glfw.KeyBackspace:
+	case browser.KeyBackspace:
 		return fyne.KeyBackspace
-	case glfw.KeyInsert:
+	case browser.KeyInsert:
 		return fyne.KeyInsert
-	case glfw.KeyDelete:
+	case browser.KeyDelete:
 		return fyne.KeyDelete
-	case glfw.KeyRight:
+	case browser.KeyRight:
 		return fyne.KeyRight
-	case glfw.KeyLeft:
+	case browser.KeyLeft:
 		return fyne.KeyLeft
-	case glfw.KeyDown:
+	case browser.KeyDown:
 		return fyne.KeyDown
-	case glfw.KeyUp:
+	case browser.KeyUp:
 		return fyne.KeyUp
-	case glfw.KeyPageUp:
+	case browser.KeyPageUp:
 		return fyne.KeyPageUp
-	case glfw.KeyPageDown:
+	case browser.KeyPageDown:
 		return fyne.KeyPageDown
-	case glfw.KeyHome:
+	case browser.KeyHome:
 		return fyne.KeyHome
-	case glfw.KeyEnd:
+	case browser.KeyEnd:
 		return fyne.KeyEnd
 
-	case glfw.KeySpace:
+	case browser.KeySpace:
 		return fyne.KeySpace
-	case glfw.KeyKPEnter:
+	case browser.KeyKPEnter:
 		return fyne.KeyEnter
 
 	// desktop
-	case glfw.KeyLeftShift:
+	case browser.KeyLeftShift:
 		return desktop.KeyShiftLeft
-	case glfw.KeyRightShift:
+	case browser.KeyRightShift:
 		return desktop.KeyShiftRight
-	case glfw.KeyLeftControl:
+	case browser.KeyLeftControl:
 		return desktop.KeyControlLeft
-	case glfw.KeyRightControl:
+	case browser.KeyRightControl:
 		return desktop.KeyControlRight
-	case glfw.KeyLeftAlt:
+	case browser.KeyLeftAlt:
 		return desktop.KeyAltLeft
-	case glfw.KeyRightAlt:
+	case browser.KeyRightAlt:
 		return desktop.KeyAltRight
-	case glfw.KeyLeftSuper:
+	case browser.KeyLeftSuper:
 		return desktop.KeySuperLeft
-	case glfw.KeyRightSuper:
+	case browser.KeyRightSuper:
 		return desktop.KeySuperRight
-	case glfw.KeyMenu:
+	case browser.KeyMenu:
 		return desktop.KeyMenu
-	case glfw.KeyPrintScreen:
+	case browser.KeyPrintScreen:
 		return desktop.KeyPrintScreen
-	case glfw.KeyCapsLock:
+	case browser.KeyCapsLock:
 		return desktop.KeyCapsLock
 
 	// functions
-	case glfw.KeyF1:
+	case browser.KeyF1:
 		return fyne.KeyF1
-	case glfw.KeyF2:
+	case browser.KeyF2:
 		return fyne.KeyF2
-	case glfw.KeyF3:
+	case browser.KeyF3:
 		return fyne.KeyF3
-	case glfw.KeyF4:
+	case browser.KeyF4:
 		return fyne.KeyF4
-	case glfw.KeyF5:
+	case browser.KeyF5:
 		return fyne.KeyF5
-	case glfw.KeyF6:
+	case browser.KeyF6:
 		return fyne.KeyF6
-	case glfw.KeyF7:
+	case browser.KeyF7:
 		return fyne.KeyF7
-	case glfw.KeyF8:
+	case browser.KeyF8:
 		return fyne.KeyF8
-	case glfw.KeyF9:
+	case browser.KeyF9:
 		return fyne.KeyF9
-	case glfw.KeyF10:
+	case browser.KeyF10:
 		return fyne.KeyF10
-	case glfw.KeyF11:
+	case browser.KeyF11:
 		return fyne.KeyF11
-	case glfw.KeyF12:
+	case browser.KeyF12:
 		return fyne.KeyF12
 	}
 
@@ -443,60 +537,113 @@ func keyCodeToKeyName(code string) fyne.KeyName {
 	return fyne.KeyUnknown
 }
 
-func keyToName(code glfw.Key, scancode int) fyne.KeyName {
-	ret := glfwKeyToKeyName(code)
-	if ret != fyne.KeyUnknown {
+// keyToName names a punctuation key by the character its keyCode prints
+// unshifted, through the desktop's keyCodeToKeyName, so ⌘⇧[ names
+// KeyLeftBracket as glfw's unshifted key name does there.
+func keyToName(code browser.Key) fyne.KeyName {
+	if ret := glfwKeyToKeyName(code); ret != fyne.KeyUnknown {
 		return ret
 	}
-
-	//	keyName := glfw.GetKeyName(code, scancode)
-	//	return keyCodeToKeyName(keyName)
-	return fyne.KeyUnknown
+	if ret := convertASCII(code); ret != fyne.KeyUnknown {
+		return ret
+	}
+	return keyCodeToKeyName(punctuation(code))
 }
 
-func convertAction(action glfw.Action) action {
+// punctuation returns the character a punctuation key's keyCode prints on a
+// US layout without Shift, because a keyCode stays the same with Shift held.
+func punctuation(key browser.Key) string {
+	switch key {
+	case browser.KeyApostrophe:
+		return "'"
+	case browser.KeyComma:
+		return ","
+	case browser.KeyMinus:
+		return "-"
+	case browser.KeyPeriod:
+		return "."
+	case browser.KeySlash:
+		return "/"
+	case browser.KeySemicolon:
+		return ";"
+	case browser.KeyEqual:
+		return "="
+	case browser.KeyLeftBracket:
+		return "["
+	case browser.KeyBackslash:
+		return "\\"
+	case browser.KeyRightBracket:
+		return "]"
+	case browser.KeyGraveAccent:
+		return "`"
+	}
+	return ""
+}
+
+func convertAction(action browser.Action) action {
 	switch action {
-	case glfw.Press:
+	case browser.Press:
 		return press
-	case glfw.Release:
+	case browser.Release:
 		return release
-	case glfw.Repeat:
+	case browser.Repeat:
 		return repeat
 	}
-	panic("Could not convert glfw.Action.")
+	panic("Could not convert browser.Action.")
 }
 
-func convertASCII(key glfw.Key) fyne.KeyName {
-	if key < glfw.KeyA || key > glfw.KeyZ {
+func convertASCII(key browser.Key) fyne.KeyName {
+	if key < browser.KeyA || key > browser.KeyZ {
 		return fyne.KeyUnknown
 	}
 
 	return fyne.KeyName(rune(key))
 }
 
-func (w *window) keyPressed(viewport *glfw.Window, key glfw.Key, scancode int, action glfw.Action, mods glfw.ModifierKey) {
-	keyName := keyToName(key, scancode)
+// keyPressed handles a key and the text it types in one main-loop call, so
+// nothing runs between them and a menu shortcut can swallow the text.
+func (w *window) keyPressed(viewport *browser.Window, key browser.Key, scancode int, action browser.Action, mods browser.ModifierKey, text string) {
+	keyName := keyToName(key)
 	keyDesktopModifier := desktopModifier(mods)
 	keyAction := convertAction(action)
 	keyASCII := convertASCII(key)
 
 	runOnMain(func() {
-		w.processKeyPressed(keyName, keyASCII, scancode, keyAction, keyDesktopModifier)
+		defer w.placeTextInputCaret()
+		if w.processKeyPressed(keyName, keyASCII, scancode, keyAction, keyDesktopModifier) {
+			return
+		}
+		for _, r := range text {
+			w.processCharInput(r)
+		}
 	})
 }
 
-func desktopModifier(mods glfw.ModifierKey) fyne.KeyModifier {
+// pasted delivers a paste of files as a drop when the window takes drops and
+// otherwise as a text paste, because Fyne's clipboard holds only text.
+func (w *window) pasted(_ *browser.Window, p browser.Paste) {
+	files := p.Files()
+	runOnMain(func() {
+		if dropFiles(files.Length(), w.onDropped, func() []fyne.URI { return webfile.AddAll(files) }, w.pastedFilesPosition) {
+			return
+		}
+		w.dispatchShortcut(&fyne.ShortcutPaste{Clipboard: pasteClipboard{paste: p}})
+		w.placeTextInputCaret()
+	})
+}
+
+func desktopModifier(mods browser.ModifierKey) fyne.KeyModifier {
 	var m fyne.KeyModifier
-	if (mods & glfw.ModShift) != 0 {
+	if (mods & browser.ModShift) != 0 {
 		m |= fyne.KeyModifierShift
 	}
-	if (mods & glfw.ModControl) != 0 {
+	if (mods & browser.ModControl) != 0 {
 		m |= fyne.KeyModifierControl
 	}
-	if (mods & glfw.ModAlt) != 0 {
+	if (mods & browser.ModAlt) != 0 {
 		m |= fyne.KeyModifierAlt
 	}
-	if (mods & glfw.ModSuper) != 0 {
+	if (mods & browser.ModSuper) != 0 {
 		m |= fyne.KeyModifierSuper
 	}
 	return m
@@ -506,20 +653,21 @@ func desktopModifier(mods glfw.ModifierKey) fyne.KeyModifier {
 // Unicode character is input regardless of what modifier keys are used.
 //
 // Characters do not map 1:1 to physical keys, as a key may produce zero, one or more characters.
-func (w *window) charInput(viewport *glfw.Window, char rune) {
+func (w *window) charInput(viewport *browser.Window, char rune) {
 	runOnMain(func() {
 		w.processCharInput(char)
+		w.placeTextInputCaret()
 	})
 }
 
-func (w *window) focused(_ *glfw.Window, focused bool) {
+func (w *window) focused(_ *browser.Window, focused bool) {
 	runOnMain(func() {
 		w.processFocused(focused)
 	})
 }
 
 func (w *window) DetachCurrentContext() {
-	glfw.DetachCurrentContext()
+	browser.DetachCurrentContext()
 }
 
 func (w *window) RescaleContext() {
@@ -555,13 +703,14 @@ func (w *window) create() {
 		pixHeight = 10
 	}
 
-	win, err := glfw.CreateWindow(pixWidth, pixHeight, w.title, nil, nil)
+	win, err := browser.CreateWindow(pixWidth, pixHeight, w.title, nil, nil)
 	if err != nil {
 		w.driver.initFailed("window creation error", err)
 		return
 	}
 
 	w.viewport = win
+	readWindow = w
 
 	if w.view() == nil { // something went wrong above, it will have been logged
 		return
@@ -585,7 +734,19 @@ func (w *window) create() {
 	win.SetScrollCallback(w.mouseScrolled)
 	win.SetKeyCallback(w.keyPressed)
 	win.SetCharCallback(w.charInput)
+	win.SetPasteCallback(w.pasted)
+	win.SetCompositionStartCallback(w.compositionStarted)
 	win.SetFocusCallback(w.focused)
+	win.SetDropCallback(w.filesDropped)
+	win.SetCursorEnterCallback(w.cursorEntered)
+
+	onFocus := w.canvas.OnFocus
+	w.canvas.OnFocus = func(obj fyne.Focusable) {
+		if onFocus != nil {
+			onFocus(obj)
+		}
+		w.placeTextInputCaret()
+	}
 
 	w.canvas.detectedScale = w.detectScale()
 	w.canvas.scale = w.calculatedScale()
@@ -611,7 +772,7 @@ func (w *window) cursorPos() (xpos, ypos float64, ok bool) {
 	return 0, 0, false
 }
 
-func (w *window) view() *glfw.Window {
+func (w *window) view() *browser.Window {
 	if w.closing {
 		return nil
 	}
@@ -738,4 +899,8 @@ func (w *wrapInner) updateVisibility() {
 
 func (w *window) scaleInput(in float64) float64 {
 	return in
+}
+
+func (*window) zoomFactor() float32 {
+	return 1
 }

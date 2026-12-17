@@ -88,6 +88,7 @@ type window struct {
 
 	master                          bool
 	fullScreen, fullScreenSecondary bool
+	zoom                            float32
 	centered, visible, onTop        bool
 
 	mousePosUpdateProcessed    bool
@@ -108,6 +109,9 @@ type window struct {
 	// cursorPosition, when set, replaces asking the view where the cursor is,
 	// for tests whose pointer exists only in the events they send.
 	cursorPosition func() (xpos, ypos float64, ok bool)
+	// pointerInjected is set while the pointer is where InjectMouseMove put
+	// it, which the OS cursor does not follow.
+	pointerInjected bool
 
 	onClosed           func()
 	onCloseIntercepted func()
@@ -465,6 +469,7 @@ func (w *window) setCustomCursor(rawCursor *glfw.Cursor, isCustomCursor bool) {
 }
 
 func (w *window) mouseMoved(_ *glfw.Window, xpos, ypos float64) {
+	w.pointerInjected = false
 	w.newMousePosX = xpos
 	w.newMousePosY = ypos
 	w.mousePosUpdateProcessed = false
@@ -933,6 +938,10 @@ func (w *window) cursorPos() (xpos, ypos float64, ok bool) {
 	xpos, ypos = view.GetCursorPos()
 	return xpos, ypos, true
 }
+
+// placeTextInputCaretAfterPaint does nothing, because only the web driver has
+// a textarea for an IME to follow.
+func (*window) placeTextInputCaretAfterPaint() {}
 
 func (w *window) view() *glfw.Window {
 	if w.closing {

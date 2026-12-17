@@ -21,3 +21,44 @@ jobs:
           GOARCH: wasm
         working-directory: cmd/fyne_demo
         run: go build
+
+      - name: Test the browser backend under Node.js
+        env:
+          GOOS: js
+          GOARCH: wasm
+        run: |
+          exec_js="$(go env GOROOT)/lib/wasm/go_js_wasm_exec"
+          [ -x "$exec_js" ] || exec_js="$(go env GOROOT)/misc/wasm/go_js_wasm_exec"
+          go test -exec="$exec_js" ./internal/driver/glfw/browser/
+          # no_glfw leaves out the desktop window tests, which need a native window, so the web driver's own tests run.
+          go test -tags no_glfw -exec="$exec_js" ./internal/driver/glfw/
+
+      # A web build starts with no emoji font and may leave out the text fonts, so both are tested as they are built.
+      # The ci tag leaves out the tests that need system fonts, as in platform_tests.yml, because the runner has none for Hangul.
+      - name: Test the fonts a web build leaves out
+        run: |
+          go test -tags no_default_text_fonts,ci ./theme ./internal/painter
+          exec_js="$(go env GOROOT)/lib/wasm/go_js_wasm_exec"
+          [ -x "$exec_js" ] || exec_js="$(go env GOROOT)/misc/wasm/go_js_wasm_exec"
+          GOOS=js GOARCH=wasm go test -exec="$exec_js" ./theme
+
+  # Go 1.27 crashes on a nil interface map key on js/wasm (golang/go#83042) and go.mod's Go does not, so this pins it to check async.Map's guard.
+  wasm_nil_key:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: "1.27"
+
+      - name: Test async.Map under Node.js on Go 1.27
+        env:
+          GOOS: js
+          GOARCH: wasm
+        run: |
+          exec_js="$(go env GOROOT)/lib/wasm/go_js_wasm_exec"
+          go test -exec="$exec_js" ./internal/async/
+          go test -tags migrated_fynedo -exec="$exec_js" ./internal/async/

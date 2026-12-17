@@ -284,6 +284,14 @@ func (s *testSettings) Scale() float32 {
 	return s.scale
 }
 
+// The theme package finds RefreshFonts through this interface, so a renamed method fails to build here.
+var _ interface{ RefreshFonts() } = (*testSettings)(nil)
+
+// RefreshFonts applies the settings again, so the font caches clear and every window draws again.
+func (s *testSettings) RefreshFonts() {
+	s.apply()
+}
+
 func (s *testSettings) apply() {
 	s.propertyLock.RLock()
 	listeners := s.changeListeners

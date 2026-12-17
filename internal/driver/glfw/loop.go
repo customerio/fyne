@@ -20,10 +20,12 @@ type funcData struct {
 	done chan struct{} // Zero allocation signalling channel
 }
 
+const defaultFrameInterval = time.Second / 60
+
 // channel for queuing functions on the main thread
 var (
-	funcQueue        = async.NewUnboundedChan[funcData]()
-	running, drained atomic.Bool
+	funcQueue = newMainQueue()
+	running   atomic.Bool
 )
 
 // Arrange that main.main runs on main thread.
@@ -41,20 +43,25 @@ func runOnMain(f func()) {
 func runOnMainWithWait(f func(), wait bool) {
 	// If we are on main before app run just execute - otherwise add it to the main queue and wait.
 	// We also need to run it as-is if the app is in the process of shutting down as the queue will be stopped.
-	if (!running.Load() && async.IsMainGoroutine()) || drained.Load() {
+	if !running.Load() && async.IsMainGoroutine() {
 		f()
 		return
 	}
 
-	if wait {
-		done := common.DonePool.Get()
-		defer common.DonePool.Put(done)
-
-		funcQueue.In() <- funcData{f: f, done: done}
-		<-done
-	} else {
-		funcQueue.In() <- funcData{f: f}
+	if !wait {
+		if !funcQueue.post(funcData{f: f}) {
+			f()
+		}
+		return
 	}
+
+	done := common.DonePool.Get()
+	defer common.DonePool.Put(done)
+	if !funcQueue.post(funcData{f: f, done: done}) {
+		f()
+		return
+	}
+	<-done
 }
 
 func decideRepaint(visible, ready bool, checkDirtyAndClear func() bool) bool {
@@ -130,67 +137,53 @@ func (d *gLDriver) runGL() {
 		f()
 	}
 
-	eventTick := time.NewTicker(time.Second / 60)
-	for {
-		select {
-		case <-d.done:
-			eventTick.Stop()
-			d.Terminate()
-			l, _ := fyne.CurrentApp().Lifecycle().(*app.Lifecycle)
-			if f := l.OnStopped(); f != nil {
-				l.QueueEvent(f)
+	d.runLoop(defaultFrameInterval)
+	d.Terminate()
+
+	// as we are shutting down make sure we drain the pending funcQueue and close it out.
+	// This comes before the OnStopped hook is queued: the event goroutine
+	// then always finds the queue stopped and runs the hook itself.
+	funcQueue.stop()
+
+	l, _ := fyne.CurrentApp().Lifecycle().(*app.Lifecycle)
+	if f := l.OnStopped(); f != nil {
+		l.QueueEvent(f)
+	}
+}
+
+func (d *gLDriver) stepFrame() {
+	d.pollEvents()
+	for i := 0; i < len(d.windows); i++ {
+		w, _ := d.windows[i].(*window)
+		w.ensurePositionProcessed()
+
+		if w.viewport == nil {
+			continue
+		}
+
+		if w.viewport.ShouldClose() {
+			d.destroyWindow(w, i)
+			i-- // Trailing windows are moved forward one step.
+			continue
+		}
+
+		expand := w.shouldExpand
+		fullScreen := w.fullScreen
+
+		if expand && !fullScreen {
+			w.fitContent()
+			shouldExpand := w.shouldExpand
+			w.shouldExpand = false
+			view := w.viewport
+
+			if shouldExpand && runtime.GOOS != goos.JavaScript {
+				view.SetSize(w.shouldWidth, w.shouldHeight)
 			}
-
-			// as we are shutting down make sure we drain the pending funcQueue and close it out.
-			for len(funcQueue.Out()) > 0 {
-				f := <-funcQueue.Out()
-				if f.done != nil {
-					f.done <- struct{}{}
-				}
-			}
-			drained.Store(true)
-			funcQueue.Close()
-			return
-		case f := <-funcQueue.Out():
-			f.f()
-			if f.done != nil {
-				f.done <- struct{}{}
-			}
-		case <-eventTick.C:
-			d.pollEvents()
-			for i := 0; i < len(d.windows); i++ {
-				w, _ := d.windows[i].(*window)
-				w.ensurePositionProcessed()
-
-				if w.viewport == nil {
-					continue
-				}
-
-				if w.viewport.ShouldClose() {
-					d.destroyWindow(w, i)
-					i-- // Trailing windows are moved forward one step.
-					continue
-				}
-
-				expand := w.shouldExpand
-				fullScreen := w.fullScreen
-
-				if expand && !fullScreen {
-					w.fitContent()
-					shouldExpand := w.shouldExpand
-					w.shouldExpand = false
-					view := w.viewport
-
-					if shouldExpand && runtime.GOOS != goos.JavaScript {
-						view.SetSize(w.shouldWidth, w.shouldHeight)
-					}
-				}
-			}
-
-			d.animation.TickAnimations()
-			d.drawSingleFrame()
 		}
 	}
+
+	d.animation.TickAnimations()
+	d.drawSingleFrame()
 }
 
 func (d *gLDriver) destroyWindow(w *window, index int) {
@@ -219,6 +212,7 @@ func (*gLDriver) repaintWindow(w *window) bool {
 
 	updateGLContext(w)
 	canvas.paint(canvas.Size())
+	w.placeTextInputCaretAfterPaint()
 
 	view := w.viewport
 	visible := w.visible

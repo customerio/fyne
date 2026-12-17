@@ -1112,6 +1112,17 @@ func TestEntry_PasteOverSelection(t *testing.T) {
 	assert.Equal(t, "TeInsertng", e.Text)
 }
 
+func TestEntry_PasteOfNothingKeepsTheSelection(t *testing.T) {
+	e := widget.NewEntry()
+	e.SetText("Testing")
+	typeKeys(e, fyne.KeyRight, fyne.KeyRight, keyShiftLeftDown, fyne.KeyRight, fyne.KeyRight, fyne.KeyRight)
+
+	e.TypedShortcut(&fyne.ShortcutPaste{Clipboard: test.NewClipboard()})
+
+	assert.Equal(t, "Testing", e.Text)
+	assert.Equal(t, "sti", e.SelectedText())
+}
+
 func TestEntry_PasteUnicode(t *testing.T) {
 	e := widget.NewMultiLineEntry()
 	e.SetText("line")

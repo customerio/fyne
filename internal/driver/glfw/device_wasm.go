@@ -4,10 +4,11 @@ package glfw
 
 import (
 	"regexp"
-	"strings"
 	"syscall/js"
 
 	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/internal/driver/glfw/browser"
+	"fyne.io/fyne/v2/internal/goos"
 )
 
 var (
@@ -15,31 +16,25 @@ var (
 	isMacOS  bool
 
 	setCursor func(name string)
-
-	blurDummyEntry  func(...any) js.Value
-	focusDummyEntry func(...any) js.Value
 )
 
 func init() {
 	navigator := js.Global().Get("navigator")
 	isMobile = regexp.MustCompile("Android|iPhone|iPad|iPod").
 		MatchString(navigator.Get("userAgent").String())
-	isMacOS = strings.Contains(navigator.Get("platform").String(), "Mac")
+	isMacOS = goos.BrowserOnMac()
 
 	document := js.Global().Get("document")
+	if document.IsUndefined() {
+		// Node.js has no page, so the package's tests run there with no cursor.
+		setCursor = func(string) {}
+		return
+	}
 	style := document.Get("body").Get("style")
 	setStyleProperty := style.Get("setProperty").Call("bind", style)
 	setCursor = func(name string) {
 		setStyleProperty.Invoke("cursor", name)
 	}
-
-	dummyEntry := document.Call("getElementById", "dummyEntry")
-	if dummyEntry.IsNull() {
-		return
-	}
-
-	blurDummyEntry = dummyEntry.Get("blur").Call("bind", dummyEntry).Invoke
-	focusDummyEntry = dummyEntry.Get("focus").Call("bind", dummyEntry).Invoke
 }
 
 func (*glDevice) IsMobile() bool {
@@ -51,23 +46,44 @@ func (*glDevice) SystemScaleForWindow(w fyne.Window) float32 {
 	return float32(js.Global().Get("devicePixelRatio").Float())
 }
 
-func (*glDevice) hideVirtualKeyboard() {
-	if blurDummyEntry == nil {
-		return
-	}
-	blurDummyEntry()
+func (*glDevice) hideVirtualKeyboard(view *browser.Window) {
+	view.BlurTextInput()
 }
 
-func (*glDevice) showVirtualKeyboard() {
-	if focusDummyEntry == nil {
-		return
-	}
-	focusDummyEntry()
+func (*glDevice) showVirtualKeyboard(view *browser.Window) {
+	view.FocusTextInput()
 }
 
 func connectKeyboard(c *glCanvas) {
-	c.OnFocus = handleKeyboard
-	c.OnUnfocus = hideVirtualKeyboard
+	c.OnFocus = func(obj fyne.Focusable) {
+		if !updateCanvasAccessibility(c) {
+			handleKeyboard(canvasView(c), obj)
+		}
+	}
+	c.OnUnfocus = func() {
+		if !updateCanvasAccessibility(c) {
+			hideVirtualKeyboard(canvasView(c))
+		}
+	}
+}
+
+// canvasView returns the browser window showing c, so the keyboard opens on
+// that window's textarea.
+func canvasView(c *glCanvas) *browser.Window {
+	if w, ok := c.context.(*window); ok {
+		return w.view()
+	}
+	return nil
+}
+
+// updateCanvasAccessibility reports whether the mirror is acting for an
+// assistive technology, which then decides where the page's focus goes.
+func updateCanvasAccessibility(c *glCanvas) (mirrorActing bool) {
+	if w, ok := c.context.(*window); ok {
+		w.updateAccessibility()
+		return w.mirrorActing
+	}
+	return false
 }
 
 func isMacOSRuntime() bool {

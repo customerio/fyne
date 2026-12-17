@@ -2,6 +2,7 @@ package widget
 
 import (
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 
@@ -1536,4 +1537,128 @@ func TestText_findSpaceIndex(t *testing.T) {
 			assert.Equal(t, tt.want, findSpaceIndex([]rune(tt.text), len(tt.text)-1))
 		})
 	}
+}
+
+// largeTextTheme is the default theme with text twice its size.
+type largeTextTheme struct{ fyne.Theme }
+
+func (l largeTextTheme) Size(n fyne.ThemeSizeName) float32 {
+	if n == theme.SizeNameText {
+		return 2 * l.Theme.Size(n)
+	}
+	return l.Theme.Size(n)
+}
+
+// sizedTheme is the default theme with its own text size and inner padding.
+type sizedTheme struct {
+	fyne.Theme
+	text, pad float32
+}
+
+func (s sizedTheme) Size(n fyne.ThemeSizeName) float32 {
+	switch n {
+	case theme.SizeNameText:
+		return s.text
+	case theme.SizeNameInnerPadding:
+		return s.pad
+	}
+	return s.Theme.Size(n)
+}
+
+// listMarkdown is a numbered item that wraps, a list inside it and a code
+// block, the blocks whose text is not at the top level.
+const listMarkdown = "1. a numbered item that wraps onto more lines than one\n\n   - nested and also long enough to wrap\n\n```\ncode in a block\n```"
+
+// richLayout is where t's rows break and its minimum size.
+func richLayout(t *RichText) ([]string, fyne.Size) {
+	rows := make([]string, t.rows())
+	for i := range rows {
+		rows[i] = string(t.row(i))
+	}
+	return rows, t.MinSize()
+}
+
+// appThemed is the layout of markdown at width under th applied to the
+// whole app, the layout a rich text overriding its theme with th must have.
+func appThemed(t *testing.T, th fyne.Theme, markdown string, wrap fyne.TextWrap, width float32) ([]string, fyne.Size) {
+	test.ApplyTheme(t, th)
+	defer test.ApplyTheme(t, theme.DefaultTheme())
+	text := NewRichTextFromMarkdown(markdown)
+	text.Wrapping = wrap
+	w := test.NewTempWindow(t, text)
+	if width > 0 {
+		w.Resize(fyne.NewSize(width, 600))
+		text.Resize(fyne.NewSize(width, 600))
+	}
+	return richLayout(text)
+}
+
+// Text inside a list or a code block is measured and drawn in the rich
+// text's own theme, as text outside one is: from the first MinSize, after
+// new markdown at the same width, and after the theme changes.
+func TestRichText_BlocksTakeTheWidgetsTheme(t *testing.T) {
+	test.NewTempApp(t)
+	large := largeTextTheme{theme.DefaultTheme()}
+
+	t.Run("first MinSize", func(t *testing.T) {
+		_, want := appThemed(t, large, "- one\n- two", fyne.TextWrapOff, 0)
+		text := NewRichTextFromMarkdown("- one\n- two")
+		cache.OverrideTheme(text, large)
+		assert.Equal(t, want, text.MinSize())
+	})
+
+	t.Run("new markdown at the same width", func(t *testing.T) {
+		wantRows, wantMin := appThemed(t, large, listMarkdown, fyne.TextWrapWord, 300)
+		text := NewRichTextFromMarkdown("words")
+		text.Wrapping = fyne.TextWrapWord
+		cache.OverrideTheme(text, large)
+		w := test.NewTempWindow(t, text)
+		w.Resize(fyne.NewSize(300, 600))
+		text.Resize(fyne.NewSize(300, 600))
+		text.ParseMarkdown(listMarkdown)
+		rows, minSize := richLayout(text)
+		assert.Equal(t, wantRows, rows, "rows break where they do in the theme drawn")
+		assert.Equal(t, wantMin, minSize)
+	})
+
+	t.Run("theme changed", func(t *testing.T) {
+		wantRows, wantMin := appThemed(t, large, listMarkdown, fyne.TextWrapWord, 300)
+		text := NewRichTextFromMarkdown(listMarkdown)
+		text.Wrapping = fyne.TextWrapWord
+		w := test.NewTempWindow(t, text)
+		w.Resize(fyne.NewSize(300, 600))
+		text.Resize(fyne.NewSize(300, 600))
+		cache.OverrideTheme(text, large)
+		text.Refresh()
+		rows, minSize := richLayout(text)
+		assert.Equal(t, wantRows, rows)
+		assert.Equal(t, wantMin, minSize)
+		var drawn []string
+		for _, o := range cache.Renderer(text).Objects() {
+			if txt, ok := o.(*canvas.Text); ok && strings.TrimSpace(txt.Text) != "" {
+				drawn = append(drawn, strings.TrimSpace(txt.Text))
+				assert.Equal(t, large.Size(theme.SizeNameText), txt.TextSize, "%q is drawn at the size it was measured at", txt.Text)
+			}
+		}
+		assert.Contains(t, drawn, "1.", "the list's number is drawn")
+		assert.True(t, slices.ContainsFunc(drawn, func(s string) bool { return strings.HasPrefix(s, "nested") }), "the nested list's text is drawn: %q", drawn)
+	})
+
+	t.Run("one override after another", func(t *testing.T) {
+		first := sizedTheme{Theme: theme.DefaultTheme(), text: 10, pad: 2}
+		second := sizedTheme{Theme: theme.DefaultTheme(), text: 20, pad: 12}
+		wantRows, wantMin := appThemed(t, second, listMarkdown, fyne.TextWrapWord, 300)
+		text := NewRichTextFromMarkdown(listMarkdown)
+		text.Wrapping = fyne.TextWrapWord
+		cache.OverrideTheme(text, first)
+		w := test.NewTempWindow(t, text)
+		w.Resize(fyne.NewSize(300, 600))
+		text.Resize(fyne.NewSize(300, 600))
+		text.Refresh()
+		cache.OverrideTheme(text, second)
+		text.Refresh()
+		rows, minSize := richLayout(text)
+		assert.Equal(t, wantRows, rows, "rows break with the second theme's padding and size together")
+		assert.Equal(t, wantMin, minSize)
+	})
 }

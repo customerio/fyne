@@ -254,6 +254,23 @@ func (e *Entry) CursorPosition() fyne.Position {
 	return fyne.NewPos(xPos-(inputBorder/2), yPos+innerPad-inputBorder)
 }
 
+// CaretPosition returns where the entry draws its text cursor, relative to
+// the entry, and the cursor's size, so a driver can open an input method's
+// candidate window beside it.
+func (e *Entry) CaretPosition() (fyne.Position, fyne.Size) {
+	if e.cursorAnim == nil || e.content == nil {
+		return fyne.Position{}, fyne.Size{}
+	}
+	cursor := e.cursorAnim.cursor
+	offset := e.content.Position()
+	if e.scroller != nil && e.scroller.Content == e.content {
+		// The scroller moves its content by the scroll offset, so the content's
+		// position already counts it.
+		offset = offset.Add(e.scroller.Position())
+	}
+	return offset.Add(cursor.Position()), cursor.Size()
+}
+
 // CursorTextOffset returns how many runes into the source text the cursor is positioned at.
 //
 // Since: 2.7
@@ -1046,13 +1063,9 @@ func (e *Entry) pasteFromClipboard(clipboard fyne.Clipboard) {
 	e.syncSelectable()
 	text := clipboard.Content()
 	if text == "" {
-		changed := e.sel.selecting && e.eraseSelection()
-
-		if changed {
-			e.Refresh()
-		}
-
-		return // Nothing to paste into the text content.
+		// The selection stays, because a web clipboard answers "" while it
+		// waits on the browser and pasting it would only erase the selection.
+		return
 	}
 
 	if !e.MultiLine {

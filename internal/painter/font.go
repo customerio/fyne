@@ -76,17 +76,6 @@ func lookupLangFont(family string, aspect font.Aspect) *font.Face {
 	return fm.ResolveFaceForLang(l)
 }
 
-// systemFontLocation is the file a system fallback face was loaded from.
-func systemFontLocation(f *font.Font) (fontscan.Location, bool) {
-	fontScanLock.Lock()
-	defer fontScanLock.Unlock()
-	if fm == nil {
-		return fontscan.Location{}, false
-	}
-	loc := fm.FontLocation(f)
-	return loc, loc.File != ""
-}
-
 func lookupRuneFont(r rune, family string, aspect font.Aspect) *font.Face {
 	fontScanLock.Lock()
 	defer fontScanLock.Unlock()
@@ -104,12 +93,10 @@ func lookupRuneFont(r rune, family string, aspect font.Aspect) *font.Face {
 }
 
 func lookupFaces(t, fallback fyne.Resource, additional []fyne.Resource, family string, style fyne.TextStyle) (faces *dynamicFontMap) {
-	f1 := loadMeasureFont(t)
-	if t == fallback {
-		faces = &dynamicFontMap{family: family, faces: []*font.Face{f1}}
-	} else {
-		f2 := loadMeasureFont(fallback)
-		faces = &dynamicFontMap{family: family, faces: []*font.Face{f1, f2}}
+	faces = &dynamicFontMap{family: family}
+	faces.addFace(loadMeasureFont(t))
+	if t != fallback {
+		faces.addFace(loadMeasureFont(fallback))
 	}
 
 	aspect := font.Aspect{Style: font.StyleNormal}
@@ -188,14 +175,12 @@ func CachedFontFace(style fyne.TextStyle, source fyne.Resource, o fyne.CanvasObj
 		case style.Symbol:
 			th := theme.SymbolFont()
 			fallback := theme.DefaultSymbolFont()
-			f1 := loadMeasureFont(th)
-
-			if th == fallback {
-				faces = &dynamicFontMap{family: fontscan.SansSerif, faces: []*font.Face{f1}, fixed: 1}
-			} else {
-				f2 := loadMeasureFont(fallback)
-				faces = &dynamicFontMap{family: fontscan.SansSerif, faces: []*font.Face{f1, f2}, fixed: 2}
+			faces = &dynamicFontMap{family: fontscan.SansSerif}
+			faces.addFace(loadMeasureFont(th))
+			if th != fallback {
+				faces.addFace(loadMeasureFont(fallback))
 			}
+			faces.fixed = len(faces.faces)
 		default:
 			faces = lookupFaces(font1, theme.DefaultTextFont(), fallbacks, fontscan.SansSerif, style)
 		}
@@ -216,6 +201,12 @@ func ClearFontCache() {
 
 	runBufferMut.Lock()
 	clear(shapeCache)
+	// The shaper's buffer keeps a shape plan for every face it has shaped
+	// with, for good, and its font cache holds the fonts parsed before the
+	// clear. Each face above is about to be replaced by a new one that never
+	// hits those entries, so a new shaper lets them go. Without it every
+	// clear, which each test app makes, keeps a full set of parsed fonts.
+	shaper = &shaping.HarfbuzzShaper{}
 	runBufferMut.Unlock()
 }
 
@@ -259,7 +250,7 @@ func drawText(dst draw.Image, s string, c color.Color, f shaping.Fontmap, fontSi
 			drawRunByGlyph(&r, run, dst, c, fontSize, scale, float32(int(x)-offset), float32(yPix))
 			return
 		}
-		r.DrawShapedRunAt(run, dst, int(x)-offset, yPix)
+		drawShapedRun(&r, run, dst, int(x)-offset, yPix)
 	})
 }
 
@@ -296,6 +287,10 @@ func drawRunByGlyph(r *render.Renderer, run shaping.Output, dst draw.Image, c co
 		}
 		one := shaping.Output{Face: run.Face, Glyphs: []shaping.Glyph{g}}
 		one.Glyphs[0].XOffset, one.Glyphs[0].YOffset = 0, 0
+		if svg, ok := run.Face.GlyphDataSVG(g.GlyphID); ok {
+			drawSVGGlyph(r, svg.Source, run.Face, dst, penX, penY)
+			continue
+		}
 		r.DrawShapedRunAt(one, dst, int(penX), int(math.Round(float64(penY))))
 	}
 }
@@ -502,7 +497,10 @@ func walkString(faces shaping.Fontmap, s string, textSize fixed.Int26_6, style f
 		spacew = scale * fixed266ToFloat32(shaped.space.Advance)
 	}
 
-	maxAscent := fixed.Int26_6(0)
+	// The primary font's ascent is the least the baseline can be, or a string
+	// all in a shorter fallback font, such as an emoji drawn as a word of its
+	// own, sits higher than the text beside it and than the baseline measured.
+	maxAscent := shaped.space.LineBounds.Ascent
 	collect := func(run shaping.Output, runX float32) {
 		if run.LineBounds.Ascent > maxAscent {
 			maxAscent = run.LineBounds.Ascent
@@ -686,6 +684,10 @@ func emojiSequenceLen(text []rune, i, end int) int {
 // resolveSequence returns the one face to shape a whole emoji sequence in, or
 // nil to leave the choice to the segmenter.
 func resolveSequence(faces shaping.Fontmap, seq []rune) *font.Face {
+	if face := colourFace(faces, seq); face != nil {
+		return face
+	}
+
 	var candidates []*font.Face
 	torn := false
 	for _, r := range seq {
@@ -709,6 +711,47 @@ func resolveSequence(faces shaping.Fontmap, seq []rune) *font.Face {
 		}
 	}
 	return nil
+}
+
+// colourFace returns the colour font a sequence asking for emoji presentation
+// has to be sent to, because a text font ahead of it has the base rune and
+// would draw it as text. It is nil when the base rune goes to a colour font
+// anyway, which leaves a joined sequence such as a rainbow flag in one run.
+func colourFace(faces shaping.Fontmap, seq []rune) *font.Face {
+	var d *dynamicFontMap
+	switch m := faces.(type) {
+	case *dynamicFontMap:
+		d = m
+	case cjkFontMap:
+		d = m.dynamicFontMap
+	default:
+		return nil
+	}
+	// A digit, # or * is an emoji only as a keycap.
+	keycap := len(seq) == 3
+	if seq[0] < unicode.MaxASCII && !keycap {
+		return nil
+	}
+	if base := d.ResolveFace(seq[0]); drawsInColour(base, seq[0]) {
+		return nil
+	}
+	for _, face := range d.faces[:d.fixed] {
+		if !drawsInColour(face, seq[0]) {
+			continue
+		}
+		if keycap {
+			if _, ok := face.NominalGlyph(keycapMark); !ok {
+				continue
+			}
+		}
+		return face
+	}
+	return nil
+}
+
+func drawsInColour(face *font.Face, r rune) bool {
+	gid, ok := face.NominalGlyph(r)
+	return ok && isSVGGlyph(face, gid)
 }
 
 // coversSequence reports whether one face has a glyph for every rune of seq.
@@ -848,5 +891,9 @@ func (d *dynamicFontMap) pinCJK(text []rune) shaping.Fontmap {
 }
 
 func (d *dynamicFontMap) addFace(f *font.Face) {
+	// A font that failed to parse is nil, so it is left out rather than breaking every lookup after it.
+	if f == nil {
+		return
+	}
 	d.faces = append(d.faces, f)
 }

@@ -5,6 +5,7 @@ import (
 	"unicode/utf8"
 
 	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/theme"
 )
 
@@ -58,8 +59,14 @@ func (b *rowBoundsBuilder) walk(segList []RichTextSegment, depth int) {
 		switch s := seg.(type) {
 		case RichTextBlock:
 			b.appendBlock(seg, s, depth)
-		case *TextSegment, *HyperlinkSegment:
+		case *TextSegment:
+			s.parent = b.text // inside a block too, so it is measured and drawn in this widget's theme
 			b.appendText(seg, depth)
+		case *HyperlinkSegment:
+			b.appendText(seg, depth)
+		case *listMarkerSegment:
+			s.parent = b.text
+			b.appendObject(seg, depth)
 		default:
 			b.appendObject(seg, depth)
 		}
@@ -148,7 +155,13 @@ func (b *rowBoundsBuilder) appendObject(seg RichTextSegment, depth int) {
 		b.rowDepth = depth
 	}
 
-	itemMin := b.text.cachedSegmentVisual(seg, 0).MinSize()
+	vis := b.text.cachedSegmentVisual(seg, 0)
+	if marker, ok := seg.(*listMarkerSegment); ok {
+		if text, ok := vis.(*canvas.Text); ok {
+			marker.size(text) // a cached marker may have been sized for another theme
+		}
+	}
+	itemMin := vis.MinSize()
 	if seg.Inline() {
 		b.wrapWidth -= itemMin.Width
 		if _, isMarker := seg.(*listMarkerSegment); isMarker {

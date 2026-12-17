@@ -370,26 +370,26 @@ func textsForShortcut(sc fyne.KeyboardShortcut, th fyne.Theme) (texts []*canvas.
 	b := strings.Builder{}
 	mods := sc.Mod()
 	if mods&fyne.KeyModifierControl != 0 {
-		b.WriteString(textModifierControl)
+		b.WriteString(shortcutLabels.control)
 	}
 	if mods&fyne.KeyModifierAlt != 0 {
-		b.WriteString(textModifierAlt)
+		b.WriteString(shortcutLabels.alt)
 	}
 	if mods&fyne.KeyModifierShift != 0 {
-		b.WriteString(textModifierShift)
+		b.WriteString(shortcutLabels.shift)
 	}
 	if mods&fyne.KeyModifierSuper != 0 {
-		b.WriteString(textModifierSuper)
+		b.WriteString(shortcutLabels.super)
 	}
 	shortColor := shortcutColor(th)
 	if b.Len() > 0 {
 		t := canvas.NewText(b.String(), shortColor)
-		t.TextStyle = styleModifiers
+		t.TextStyle = shortcutLabels.modifierStyle
 		texts = append(texts, t)
 	}
 	// add key
-	style := defaultStyleKeys
-	s, ok := keyTexts[sc.Key()]
+	style := shortcutLabels.keyStyle
+	s, ok := shortcutLabels.keys[sc.Key()]
 	if !ok {
 		s = string(sc.Key())
 	} else if len(s) == 1 {

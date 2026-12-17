@@ -4,28 +4,29 @@ package glfw
 
 import (
 	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/internal/driver/glfw/browser"
 )
 
-func hideVirtualKeyboard() {
+func hideVirtualKeyboard(view *browser.Window) {
 	if d, ok := fyne.CurrentDevice().(*glDevice); ok {
-		d.hideVirtualKeyboard()
+		d.hideVirtualKeyboard(view)
 	}
 }
 
-func handleKeyboard(obj fyne.Focusable) {
+func handleKeyboard(view *browser.Window, obj fyne.Focusable) {
 	isDisabled := false
 	if disWid, ok := obj.(fyne.Disableable); ok {
 		isDisabled = disWid.Disabled()
 	}
 	if obj != nil && !isDisabled {
-		showVirtualKeyboard()
+		showVirtualKeyboard(view)
 	} else {
-		hideVirtualKeyboard()
+		hideVirtualKeyboard(view)
 	}
 }
 
-func showVirtualKeyboard() {
+func showVirtualKeyboard(view *browser.Window) {
 	if d, ok := fyne.CurrentDevice().(*glDevice); ok {
-		d.showVirtualKeyboard()
+		d.showVirtualKeyboard(view)
 	}
 }

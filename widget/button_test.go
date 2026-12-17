@@ -22,6 +22,12 @@ func TestButton_MinSize(t *testing.T) {
 	assert.Greater(t, minSize.Height, theme.InnerPadding())
 }
 
+func TestButton_AccessibilityLabel(t *testing.T) {
+	assert.Equal(t, "Hi", widget.NewButton("Hi", nil).AccessibilityLabel())
+	assert.Equal(t, theme.HomeIcon().Name(), widget.NewButtonWithIcon("", theme.HomeIcon(), nil).AccessibilityLabel())
+	assert.Empty(t, widget.NewButton("", nil).AccessibilityLabel())
+}
+
 func TestButton_SetText(t *testing.T) {
 	button := widget.NewButton("Hi", nil)
 	min1 := button.MinSize()

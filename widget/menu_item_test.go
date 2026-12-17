@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 
 	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/driver/desktop"
 	"fyne.io/fyne/v2/internal/cache"
 	internalWidget "fyne.io/fyne/v2/internal/widget"
 	"fyne.io/fyne/v2/test"
@@ -18,6 +19,25 @@ import (
 
 //go:embed testdata/fyne.png
 var iconData []byte
+
+func TestTextsForShortcutFollowTheLabelSet(t *testing.T) {
+	saved := shortcutLabels
+	defer func() { shortcutLabels = saved }()
+	sc := &desktop.CustomShortcut{KeyName: fyne.KeyY, Modifier: fyne.KeyModifierSuper | fyne.KeyModifierShift}
+	strings := func() []string {
+		var got []string
+		for _, text := range textsForShortcut(sc, test.NewTheme()) {
+			got = append(got, text.Text)
+		}
+		return got
+	}
+
+	shortcutLabels = macShortcutLabels
+	assert.Equal(t, []string{"⇧⌘", "Y"}, strings())
+
+	shortcutLabels = otherShortcutLabels
+	assert.Equal(t, []string{"Shift+Super+", "Y"}, strings())
+}
 
 func TestMenuItem_Disabled(t *testing.T) {
 	t.Run("can render disabled item", func(t *testing.T) {
