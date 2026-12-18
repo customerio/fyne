@@ -3,15 +3,12 @@
 package dialog
 
 import (
-	"errors"
 	"strings"
 	"syscall/js"
 
 	"fyne.io/fyne/v2"
 	intRepo "fyne.io/fyne/v2/internal/repository"
-	"fyne.io/fyne/v2/lang"
 	"fyne.io/fyne/v2/storage"
-	"fyne.io/fyne/v2/widget"
 )
 
 func (f *fileDialog) loadPlaces() []fyne.CanvasObject {
@@ -131,40 +128,26 @@ func browserAccept(filter storage.FileFilter) string {
 }
 
 func fileSaveOSOverride(f *FileDialog) bool {
-	showBrowserFileSave(f.callback.(func(fyne.URIWriteCloser, error)), f.filter, f.initialFileName, f.parent)
+	showBrowserFileSave(f)
 	return true
 }
 
-// showBrowserFileSave asks what the file should be called, then passes callback somewhere to write it
-// that the browser will download. A page cannot ask where a file should be saved: the browser decides
-// that, asking the user if it is set to, once everything has been written and the writer is closed.
-func showBrowserFileSave(callback func(fyne.URIWriteCloser, error), filter storage.FileFilter, name string, parent fyne.Window) {
-	if name == "" {
-		name = defaultSaveName(filter)
-	}
-
-	entry := widget.NewEntry()
-	entry.SetText(name)
-	entry.SetPlaceHolder(lang.L("Enter filename"))
-	entry.Validator = func(s string) error {
-		if strings.TrimSpace(s) == "" {
-			return errors.New(lang.L("Enter filename"))
-		}
-		return nil
-	}
-
-	items := []*widget.FormItem{widget.NewFormItem(lang.X("file.name", "Name"), entry)}
-	d := NewForm(lang.L("Save")+" "+lang.L("File"), lang.L("Save"), lang.L("Cancel"), items, func(save bool) {
+// showBrowserFileSave asks what the file should be called, then passes the dialog's callback somewhere
+// to write it that the browser will download. A page cannot ask where a file should be saved: the
+// browser decides that, asking the user if it is set to, once everything has been written and the
+// writer is closed.
+func showBrowserFileSave(f *FileDialog) {
+	callback := f.callback.(func(fyne.URIWriteCloser, error))
+	d, entry := newSaveNameForm(f, func(name string, save bool) {
 		if !save {
 			callback(nil, nil)
 			return
 		}
-		callback(intRepo.BrowserFiles().Download(strings.TrimSpace(entry.Text)), nil)
-	}, parent)
-	entry.OnSubmitted = func(string) { d.Submit() }
+		callback(intRepo.BrowserFiles().Download(name), nil)
+	})
 	d.Resize(fyne.NewSize(400, 0))
 	d.Show()
-	parent.Canvas().Focus(entry)
+	f.parent.Canvas().Focus(entry)
 }
 
 func (f *fileDialog) getPlaces() []favoriteItem {
