@@ -124,7 +124,7 @@ func TestSaveNameForm_EscapeCancelsFromButton(t *testing.T) {
 	d.Show()
 	w.Canvas().Focus(entry)
 
-	test.FocusNext(w.Canvas())
+	w.Canvas().FocusNext()
 	assert.IsType(t, &saveNameButton{}, w.Canvas().Focused())
 	w.Canvas().Focused().TypedKey(&fyne.KeyEvent{Name: fyne.KeyEscape})
 
@@ -145,7 +145,7 @@ func TestSaveNameForm_SpaceOnButtonStillTaps(t *testing.T) {
 	d.Show()
 	w.Canvas().Focus(entry)
 
-	test.FocusNext(w.Canvas())
+	w.Canvas().FocusNext()
 	w.Canvas().Focused().TypedKey(&fyne.KeyEvent{Name: fyne.KeySpace})
 
 	assert.Equal(t, 1, calls)
