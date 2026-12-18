@@ -103,6 +103,7 @@ type window struct {
 	mouseOver                  desktop.Hoverable
 	mouseLastClick             fyne.CanvasObject
 	mousePressed               fyne.CanvasObject
+	mouseOpenedOverlay         desktop.MouseButton // held buttons whose press opened a new top overlay
 	mouseClickCount            int
 	mouseCancelFunc            context.CancelFunc
 

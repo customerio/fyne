@@ -524,6 +524,11 @@ func (w *window) processMouseClicked(button desktop.MouseButton, action action, 
 		AbsolutePosition: mousePos,
 	}
 
+	var overlayBeforePress fyne.CanvasObject
+	if action == press {
+		overlayBeforePress = w.canvas.Overlays().Top()
+	}
+
 	coMouse := co
 	if wid, ok := co.(desktop.Mouseable); ok {
 		mev := &desktop.MouseEvent{
@@ -535,8 +540,25 @@ func (w *window) processMouseClicked(button desktop.MouseButton, action action, 
 		w.mouseClickedHandleMouseable(mev, action, wid)
 	}
 
+	// A press opened an overlay if a new one is on top and the one that was on top,
+	// if any, is still showing beneath it; closing an overlay does not count.
+	if action == press {
+		top := w.canvas.Overlays().Top()
+		if top != overlayBeforePress && (overlayBeforePress == nil || slices.Contains(w.canvas.Overlays().List(), overlayBeforePress)) {
+			w.mouseOpenedOverlay |= button
+		} else {
+			w.mouseOpenedOverlay &^= button
+		}
+	}
+	// When this button's press opened a new top overlay, neither that press nor its
+	// release is a click away from the focus the press placed in the overlay.
+	openedOverlay := w.mouseOpenedOverlay&button != 0
+	if action == release {
+		w.mouseOpenedOverlay &^= button
+	}
+
 	focused := w.canvas.Focused()
-	if wid, ok := co.(fyne.Focusable); !ok || wid != focused {
+	if wid, ok := co.(fyne.Focusable); !openedOverlay && (!ok || wid != focused) {
 		ignore := false
 		if focusedObj, ok := focused.(fyne.CanvasObject); ok {
 			found, _, _ := w.findObjectAtPositionMatching(w.canvas, mousePos, func(object fyne.CanvasObject) bool {
