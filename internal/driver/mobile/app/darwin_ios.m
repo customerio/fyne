@@ -27,7 +27,31 @@ static CGFloat keyboardHeight;
 @interface GoAppAppDelegate : UIResponder<UIApplicationDelegate>
 @property (strong, nonatomic) UIWindow *window;
 @property (strong, nonatomic) GoAppAppController *controller;
+- (void)showWindow:(UIWindow *)window;
 @end
+
+@interface GoAppSceneDelegate : UIResponder<UIWindowSceneDelegate>
+@property (strong, nonatomic) UIWindow *window;
+@end
+
+static BOOL usesSceneLifecycle(void) {
+	return [[NSBundle mainBundle] objectForInfoDictionaryKey:@"UIApplicationSceneManifest"] != nil;
+}
+
+// reportSize tells Go how large the app's view is, in pixels, as it is on
+// screen now: wider than tall when the device is held sideways.
+static void reportSize(UIView *view) {
+	CGSize shape = view.window != nil ? view.window.bounds.size : view.bounds.size;
+	if (shape.width <= 0 || shape.height <= 0) {
+		// nothing is on screen yet: the screen itself, held upright, will do until it is
+		CGSize screen = [UIScreen mainScreen].nativeBounds.size;
+		updateConfig((int)screen.width, (int)screen.height);
+		return;
+	}
+
+	CGFloat scale = [UIScreen mainScreen].nativeScale;
+	updateConfig((int)lround(shape.width * scale), (int)lround(shape.height * scale));
+}
 
 @implementation GoAppAppDelegate
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)launchOptions {
@@ -39,14 +63,11 @@ static CGFloat keyboardHeight;
     setDisplayMetrics((int)size.width, (int)size.height, scale);
 
 	lifecycleAlive();
-	self.window = [[UIWindow alloc] initWithFrame:[[UIScreen mainScreen] bounds]];
-	self.controller = [[GoAppAppController alloc] initWithNibName:nil bundle:nil];
-	self.window.rootViewController = self.controller;
-	[self.window makeKeyAndVisible];
 
-    // update insets once key window is set
-	UIInterfaceOrientation orientation = [[UIApplication sharedApplication] statusBarOrientation];
-	updateConfig((int)size.width, (int)size.height, orientation);
+	if (!usesSceneLifecycle()) {
+		// Classic life cycle: no scene will connect, so the window is ours to make.
+		[self showWindow:[[UIWindow alloc] initWithFrame:[[UIScreen mainScreen] bounds]]];
+	}
 
 	UNUserNotificationCenter *center = [UNUserNotificationCenter currentNotificationCenter];
 	center.delegate = (id) self;
@@ -54,6 +75,28 @@ static CGFloat keyboardHeight;
 	return YES;
 }
 
+// showWindow installs the Fyne view controller into window and makes it visible.
+// It is shared by the classic and scene based start up paths.
+- (void)showWindow:(UIWindow *)window {
+	self.window = window;
+	self.controller = [[GoAppAppController alloc] initWithNibName:nil bundle:nil];
+	self.window.rootViewController = self.controller;
+	[self.window makeKeyAndVisible];
+
+    // update insets once key window is set
+	reportSize(self.controller.view);
+}
+
+- (UISceneConfiguration *)application:(UIApplication *)application configurationForConnectingSceneSession:(UISceneSession *)connectingSceneSession options:(UISceneConnectionOptions *)options {
+	// Used when the manifest does not name a delegate class, and as the single
+	// place the scene delegate is chosen when it does.
+	UISceneConfiguration *config = [[UISceneConfiguration alloc] initWithName:@"Default Configuration" sessionRole:connectingSceneSession.role];
+	config.delegateClass = [GoAppSceneDelegate class];
+	return config;
+}
+
+// The application level callbacks below are only delivered on the classic life cycle;
+// with scenes UIKit calls the GoAppSceneDelegate equivalents instead.
 - (void)applicationDidBecomeActive:(UIApplication * )application {
 	lifecycleFocused();
 }
@@ -96,7 +139,36 @@ static CGFloat keyboardHeight;
 - (void)userNotificationCenter:(UNUserNotificationCenter *)center
        willPresentNotification:(UNNotification *)notification
          withCompletionHandler:(void (^)(UNNotificationPresentationOptions options))completionHandler {
-	completionHandler(UNNotificationPresentationOptionAlert);
+	completionHandler(UNNotificationPresentationOptionAlert | UNNotificationPresentationOptionSound);
+}
+@end
+
+@implementation GoAppSceneDelegate
+- (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)session options:(UISceneConnectionOptions *)connectionOptions {
+	if (![scene isKindOfClass:[UIWindowScene class]]) {
+		return;
+	}
+	UIWindowScene *windowScene = (UIWindowScene *)scene;
+
+	GoAppAppDelegate *appDelegate = (GoAppAppDelegate *)[[UIApplication sharedApplication] delegate];
+	self.window = [[UIWindow alloc] initWithWindowScene:windowScene];
+	[appDelegate showWindow:self.window];
+}
+
+- (void)sceneDidBecomeActive:(UIScene *)scene {
+	lifecycleFocused();
+}
+
+- (void)sceneWillResignActive:(UIScene *)scene {
+	lifecycleVisible();
+}
+
+- (void)sceneWillEnterForeground:(UIScene *)scene {
+	lifecycleVisible();
+}
+
+- (void)sceneDidEnterBackground:(UIScene *)scene {
+	lifecycleAlive();
 }
 @end
 
@@ -150,9 +222,7 @@ static CGFloat keyboardHeight;
 	}
 	setScreen(scale);
 
-	CGSize size = [UIScreen mainScreen].nativeBounds.size;
-	UIInterfaceOrientation orientation = [[UIApplication sharedApplication] statusBarOrientation];
-	updateConfig((int)size.width, (int)size.height, orientation);
+	reportSize(self.view);
 
     self.glview.enableSetNeedsDisplay = NO;
     CADisplayLink* displayLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(render:)];
@@ -163,10 +233,15 @@ static CGFloat keyboardHeight;
 	[coordinator animateAlongsideTransition:^(id<UIViewControllerTransitionCoordinatorContext> context) {
 		// TODO(crawshaw): come up with a plan to handle animations.
 	} completion:^(id<UIViewControllerTransitionCoordinatorContext> context) {
-		UIInterfaceOrientation orientation = [[UIApplication sharedApplication] statusBarOrientation];
-		CGSize size = [UIScreen mainScreen].nativeBounds.size;
-		updateConfig((int)size.width, (int)size.height, orientation);
+		reportSize(self.view);
 	}];
+}
+
+- (void)viewDidLayoutSubviews {
+	[super viewDidLayoutSubviews];
+
+	// the view has changed shape, as it does when the device is turned
+	reportSize(self.view);
 }
 
 - (void)render:(CADisplayLink*)displayLink {
@@ -210,26 +285,20 @@ static void sendTouches(int change, NSSet* touches) {
 - (void) traitCollectionDidChange: (UITraitCollection *) previousTraitCollection {
     [super traitCollectionDidChange: previousTraitCollection];
 
-	UIInterfaceOrientation orientation = [[UIApplication sharedApplication] statusBarOrientation];
-	CGSize size = [UIScreen mainScreen].nativeBounds.size;
-	updateConfig((int)size.width, (int)size.height, orientation);
+	reportSize(self.view);
 }
 
 - (void)keyboardWillShow:(NSNotification *)note {
     CGSize keyboardSize = [[[note userInfo] objectForKey:UIKeyboardFrameEndUserInfoKey] CGRectValue].size;
     keyboardHeight = keyboardSize.height;
 
-    CGSize size = [UIScreen mainScreen].nativeBounds.size;
-	UIInterfaceOrientation orientation = [[UIApplication sharedApplication] statusBarOrientation];
-	updateConfig((int)size.width, (int)size.height, orientation);
+	reportSize(self.view);
 }
 
 - (void)keyboardWillHide:(NSNotification *)note {
     keyboardHeight = 0;
 
-    CGSize size = [UIScreen mainScreen].nativeBounds.size;
-	UIInterfaceOrientation orientation = [[UIApplication sharedApplication] statusBarOrientation];
-	updateConfig((int)size.width, (int)size.height, orientation);
+	reportSize(self.view);
 }
 
 @end

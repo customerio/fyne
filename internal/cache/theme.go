@@ -22,11 +22,19 @@ type overrideScope struct {
 // This should be used sparingly to avoid a jarring user experience.
 // If the object is a container it will theme the children, if it is a canvas primitive it will do nothing.
 //
+// It returns the ID of the new scope that caches key by.
+//
 // Since: 2.5
-func OverrideTheme(o fyne.CanvasObject, th fyne.Theme) {
+func OverrideTheme(o fyne.CanvasObject, th fyne.Theme) string {
 	id := overrideCount.Add(1)
-	s := &overrideScope{th: th, cacheID: strconv.Itoa(int(id))}
-	overrideThemeWithScope(o, s)
+	scope := strconv.Itoa(int(id))
+	OverrideThemeInScope(o, th, scope)
+	return scope
+}
+
+// OverrideThemeInScope applies th to o, and to its children, under a scope that OverrideTheme returned earlier.
+func OverrideThemeInScope(o fyne.CanvasObject, th fyne.Theme, scope string) {
+	overrideThemeWithScope(o, &overrideScope{th: th, cacheID: scope})
 }
 
 func OverrideThemeMatchingScope(o, parent fyne.CanvasObject) bool {

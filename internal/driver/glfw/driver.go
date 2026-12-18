@@ -10,6 +10,7 @@ import (
 	"image/png"
 	"os"
 	"runtime"
+	"sync/atomic"
 
 	"github.com/fyne-io/image/ico"
 
@@ -29,7 +30,10 @@ var curWindow *window
 
 // NewGLDriver sets up a new Driver instance implemented using the GLFW Go library and OpenGL bindings.
 func NewGLDriver() fyne.Driver {
-	repository.Register(fyne.URISchemeFile, intRepo.NewFileRepository())
+	if runtime.GOOS != goos.JavaScript {
+		// a page in a web browser cannot open standard file scheme
+		repository.Register(fyne.URISchemeFile, intRepo.NewFileRepository())
+	}
 
 	return &gLDriver{
 		done: make(chan struct{}),
@@ -40,6 +44,8 @@ type gLDriver struct {
 	windows     []fyne.Window
 	initialized bool
 	done        chan struct{}
+
+	quitBeforeRun atomic.Bool
 
 	animation animation.Runner
 
@@ -102,6 +108,8 @@ func (d *gLDriver) Quit() {
 		}
 	}
 
+	// Stored before the CAS so that a runGL racing this either sees the flag or is stopped by the CAS.
+	d.quitBeforeRun.Store(true)
 	// Only call close once to avoid panic.
 	if running.CompareAndSwap(true, false) {
 		close(d.done)
@@ -119,7 +127,12 @@ func (d *gLDriver) Run() {
 	}
 
 	go d.catchTerm()
-	d.runGL()
+	if quitEarly := d.runGL(); quitEarly {
+		// Only an app driven by this driver has set up a lifecycle queue to drain.
+		if a := fyne.CurrentApp(); a == nil || a.Driver() != d {
+			return
+		}
+	}
 
 	// Ensure lifecycle events run to completion before the app exits
 	l, _ := fyne.CurrentApp().Lifecycle().(*intapp.Lifecycle)

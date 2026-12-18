@@ -1,8 +1,11 @@
 package container
 
 import (
+	"reflect"
+
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/internal/cache"
+	"fyne.io/fyne/v2/internal/painter"
 	intTheme "fyne.io/fyne/v2/internal/theme"
 	"fyne.io/fyne/v2/widget"
 )
@@ -18,7 +21,10 @@ type ThemeOverride struct {
 	Content fyne.CanvasObject
 	Theme   fyne.Theme
 
-	holder *fyne.Container
+	holder      *fyne.Container
+	scope       string
+	scopeTheme  fyne.Theme
+	scopeMobile bool
 
 	mobile bool
 }
@@ -35,14 +41,14 @@ func NewThemeOverride(obj fyne.CanvasObject, th fyne.Theme) *ThemeOverride {
 	t := &ThemeOverride{Content: obj, Theme: th, holder: NewStack(obj)}
 	t.ExtendBaseWidget(t)
 
-	cache.OverrideTheme(obj, addFeatures(th, t))
+	t.rescope()
 	obj.Refresh() // required as the widgets passed in could have been initially rendered with default theme
 	return t
 }
 
 // CreateRenderer implements the [fyne.Widget] interface.
 func (t *ThemeOverride) CreateRenderer() fyne.WidgetRenderer {
-	cache.OverrideTheme(t.Content, addFeatures(t.Theme, t))
+	t.rescope()
 
 	return &overrideRenderer{parent: t, objs: []fyne.CanvasObject{t.holder}}
 }
@@ -54,9 +60,28 @@ func (t *ThemeOverride) Refresh() {
 		t.holder.Refresh()
 	}
 
-	cache.OverrideTheme(t.Content, addFeatures(t.Theme, t))
+	t.rescope()
 	t.Content.Refresh()
 	t.BaseWidget.Refresh()
+}
+
+// rescope themes the content, giving it a fresh scope and freeing the old scope's faces only when the theme has
+// changed, as every new scope re-shapes and re-rasterises its text.
+func (t *ThemeOverride) rescope() {
+	if t.scope != "" && t.scopeMobile == t.mobile && sameTheme(t.scopeTheme, t.Theme) {
+		cache.OverrideThemeInScope(t.Content, addFeatures(t.Theme, t), t.scope)
+		return
+	}
+
+	old := t.scope
+	t.scope = cache.OverrideTheme(t.Content, addFeatures(t.Theme, t))
+	t.scopeTheme, t.scopeMobile = t.Theme, t.mobile
+	painter.ReleaseFontScope(old)
+}
+
+// sameTheme compares with == only when that cannot panic on a non-comparable value.
+func sameTheme(a, b fyne.Theme) bool {
+	return reflect.ValueOf(a).Comparable() && reflect.ValueOf(b).Comparable() && a == b
 }
 
 // SetDeviceIsMobile allows a ThemeOverride container to shape the contained widgets as a mobile device.
@@ -93,18 +118,20 @@ type overrideRenderer struct {
 	objs []fyne.CanvasObject
 }
 
-func (*overrideRenderer) Destroy() {
+// Destroy frees any resources associated with this ThemeOverride renderer.
+func (r *overrideRenderer) Destroy() {
+	painter.ReleaseFontScope(r.parent.scope)
 }
 
 func (r *overrideRenderer) Layout(s fyne.Size) {
-	intTheme.PushRenderingTheme(r.parent.Theme)
+	intTheme.PushRenderingTheme(r.parent.Theme, r.parent.scope)
 	defer intTheme.PopRenderingTheme()
 
 	r.parent.holder.Resize(s)
 }
 
 func (r *overrideRenderer) MinSize() fyne.Size {
-	intTheme.PushRenderingTheme(r.parent.Theme)
+	intTheme.PushRenderingTheme(r.parent.Theme, r.parent.scope)
 	defer intTheme.PopRenderingTheme()
 
 	return r.parent.Content.MinSize()

@@ -9,6 +9,7 @@ import (
 	"fyne.io/fyne/v2/driver/desktop"
 	"fyne.io/fyne/v2/internal"
 	"fyne.io/fyne/v2/internal/cache"
+	"fyne.io/fyne/v2/internal/refresh"
 	"fyne.io/fyne/v2/theme"
 )
 
@@ -394,7 +395,6 @@ type scrollContainerRenderer struct {
 	horizArea               *scrollBarArea
 	leftShadow, rightShadow *Shadow
 	topShadow, bottomShadow *Shadow
-	oldMinSize              fyne.Size
 }
 
 func (r *scrollContainerRenderer) layoutBars(size fyne.Size) {
@@ -441,16 +441,8 @@ func (r *scrollContainerRenderer) Refresh() {
 		// push updated content object to baseRenderer
 		r.Objects()[0] = r.scroll.Content
 	}
-	size := r.scroll.Size()
-	newMin := r.scroll.Content.MinSize()
-	if r.oldMinSize == newMin && r.oldMinSize == r.scroll.Content.Size() &&
-		(size.Width <= r.oldMinSize.Width && size.Height <= r.oldMinSize.Height) {
-		r.layoutBars(size)
-		return
-	}
 
-	r.oldMinSize = newMin
-	r.Layout(size)
+	r.Layout(r.scroll.Size())
 }
 
 func (r *scrollContainerRenderer) handleAreaVisibility(contentSize, scrollSize float32, area *scrollBarArea) {
@@ -530,6 +522,29 @@ type Scroll struct {
 	scrollEndTimer *time.Timer
 }
 
+// CanScroll returns how much of the passed scroll delta this scroller is able to move by.
+// An axis will be 0 if the Direction does not allow it or the content is already at that limit.
+//
+// Implements: [fyne.PartialScrollable]
+//
+// Since: 2.9
+func (s *Scroll) CanScroll(delta fyne.Delta) fyne.Delta {
+	if s.Content == nil {
+		return fyne.Delta{}
+	}
+
+	size := s.Size()
+	content := s.Content.Size()
+	var can fyne.Delta
+	if s.Direction == ScrollBoth || s.Direction == ScrollHorizontalOnly {
+		can.DX = canScrollAxis(s.Offset.X, delta.DX, size.Width, content.Width)
+	}
+	if s.Direction == ScrollBoth || s.Direction == ScrollVerticalOnly {
+		can.DY = canScrollAxis(s.Offset.Y, delta.DY, size.Height, content.Height)
+	}
+	return can
+}
+
 // CreateRenderer is a private method to Fyne which links this widget to its renderer
 func (s *Scroll) CreateRenderer() fyne.WidgetRenderer {
 	scr := &scrollContainerRenderer{
@@ -585,7 +600,7 @@ func (s *Scroll) SetMinSize(size fyne.Size) {
 func (s *Scroll) Refresh() {
 	s.refreshBars()
 
-	if s.Content != nil {
+	if s.Content != nil && !refresh.IsThemeRefreshing() {
 		s.Content.Refresh()
 	}
 }
@@ -616,13 +631,28 @@ func (s *Scroll) refreshWithoutOffsetUpdate() {
 	s.Base.Refresh()
 }
 
+// offsetUpdated repaints after a scroll. Only the content position and the bar
+// thumbs change, so this skips the refresh that re-measures the whole content tree.
+func (s *Scroll) offsetUpdated() {
+	r, ok := cache.Renderer(s).(*scrollContainerRenderer)
+	if !ok {
+		s.refreshWithoutOffsetUpdate()
+		return
+	}
+
+	r.updatePosition()
+}
+
 // Scrolled is called when an input device triggers a scroll event
 func (s *Scroll) Scrolled(ev *fyne.ScrollEvent) {
 	if s.Direction != ScrollNone {
 		s.scrollBy(ev.Scrolled.DX, ev.Scrolled.DY)
 	}
 	if !scrollBarAlwaysVisible() {
-		s.scrolling = true
+		if !s.scrolling {
+			s.scrolling = true
+			s.refreshBars() // make the bars visible for the duration of this scroll
+		}
 		if s.scrollEndTimer != nil {
 			s.scrollEndTimer.Reset(scrollEndDelay)
 		} else {
@@ -633,7 +663,6 @@ func (s *Scroll) Scrolled(ev *fyne.ScrollEvent) {
 				})
 			})
 		}
-		s.refreshBars()
 	}
 }
 
@@ -648,43 +677,52 @@ func scrollBarAlwaysVisible() bool {
 }
 
 func (s *Scroll) refreshBars() {
-	s.updateOffset(0, 0)
+	// the content may have been resized, so measure it rather than trusting the
+	// laid out size. Not on the scroll path, where the laid out size is current.
+	s.scrollTo(s.Content.MinSize(), 0, 0)
 	s.refreshWithoutOffsetUpdate()
 }
 
 func (s *Scroll) scrollBy(dx, dy float32) {
-	minSize := s.Content.MinSize()
+	contentSize := s.Content.Size()
 	size := s.Size()
-	if size.Width < minSize.Width && size.Height >= minSize.Height && dx == 0 {
+	if size.Width < contentSize.Width && size.Height >= contentSize.Height && dx == 0 {
 		dx, dy = dy, dx
 	}
-	if s.updateOffset(dx, dy) {
-		s.refreshWithoutOffsetUpdate()
+
+	// a scroll delta moves against the finger, hence the negation
+	if s.scrollTo(contentSize, -dx, -dy) {
+		s.offsetUpdated()
 	}
 }
 
-func (s *Scroll) updateOffset(deltaX, deltaY float32) bool {
+// scrollTo moves the offset within contentBounds and reports whether it moved.
+func (s *Scroll) scrollTo(contentBounds fyne.Size, deltaX, deltaY float32) bool {
 	size := s.Size()
-	contentSize := s.Content.Size()
-	if contentSize.Width <= size.Width && contentSize.Height <= size.Height {
-		if s.Offset.X != 0 || s.Offset.Y != 0 {
-			s.Offset.X = 0
-			s.Offset.Y = 0
-			return true
-		}
-		return false
-	}
 	oldX := s.Offset.X
 	oldY := s.Offset.Y
-	minSize := s.Content.MinSize()
-	s.Offset.X = computeOffset(s.Offset.X, -deltaX, size.Width, minSize.Width)
-	s.Offset.Y = computeOffset(s.Offset.Y, -deltaY, size.Height, minSize.Height)
+	if contentBounds.Width <= size.Width && contentBounds.Height <= size.Height {
+		s.Offset = fyne.Position{}
+	} else {
+		s.Offset.X = computeOffset(s.Offset.X, deltaX, size.Width, contentBounds.Width)
+		s.Offset.Y = computeOffset(s.Offset.Y, deltaY, size.Height, contentBounds.Height)
+	}
 
 	moved := s.Offset.X != oldX || s.Offset.Y != oldY
 	if f := s.OnScrolled; f != nil && moved {
 		f(s.Offset)
 	}
 	return moved
+}
+
+// canScrollAxis returns how much of a scroll delta an offset along one axis has room for.
+func canScrollAxis(offset, delta, outer, inner float32) float32 {
+	if inner <= outer {
+		return 0
+	}
+
+	// a scroll delta moves against the finger, hence the negation
+	return offset - computeOffset(offset, -delta, outer, inner)
 }
 
 func computeOffset(start, delta, outerWidth, innerWidth float32) float32 {

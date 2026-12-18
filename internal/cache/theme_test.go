@@ -56,3 +56,23 @@ func TestTheOverrideOfAPrimitiveThatLeftTheCanvasIsForgotten(t *testing.T) {
 	assert.Zero(t, canvases.Len())
 	assert.Zero(t, overrides.Len(), "the text outlived its place on the canvas")
 }
+
+func TestTheOverridesOfAClosedCanvasesPrimitivesAreForgotten(t *testing.T) {
+	testClearAll()
+	c := &dummyCanvas{}
+
+	text := &dummyObject{}
+	OverrideTheme(text, nil)
+	SetCanvasForObject(text, c, nil)
+
+	drawn := &dummyObject{}
+	w := &themedWidget{objects: []fyne.CanvasObject{&fyne.Container{Objects: []fyne.CanvasObject{drawn}}}}
+	OverrideTheme(w, nil)
+	SetCanvasForObject(w, c, nil)
+	assert.Equal(t, 3, overrides.Len(), "the text, the widget and the text inside its renderer's container")
+
+	CleanCanvas(c)
+	assert.Zero(t, canvases.Len())
+	assert.Zero(t, renderers.Len())
+	assert.Zero(t, overrides.Len(), "the texts outlived the canvas they were on")
+}

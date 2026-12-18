@@ -3,7 +3,11 @@
 package glfw
 
 import (
+	"bytes"
+	"os"
+	"os/exec"
 	"testing"
+	"time"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
@@ -11,6 +15,7 @@ import (
 	"fyne.io/fyne/v2/widget"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func Test_gLDriver_AbsolutePositionForObject(t *testing.T) {
@@ -130,5 +135,47 @@ func Test_gLDriver_AbsolutePositionForObject(t *testing.T) {
 				assert.Equal(t, tt.wantY, int(pos.Y))
 			})
 		})
+	}
+}
+
+const (
+	quitBeforeRunEnv       = "FYNE_TEST_QUIT_BEFORE_RUN"
+	quitBeforeRunDoAndWait = "doandwait"
+)
+
+func TestGLDriver_QuitBeforeRun(t *testing.T) {
+	runQuitBeforeRun(t, "1")
+}
+
+func TestGLDriver_QuitBeforeRun_DoAndWaitReturns(t *testing.T) {
+	runQuitBeforeRun(t, quitBeforeRunDoAndWait)
+}
+
+func doAndWaitAfterQuitBeforeRun() int {
+	ran := make(chan struct{})
+	go d.DoFromGoroutine(func() { close(ran) }, true)
+	select {
+	case <-ran:
+		return 0
+	case <-time.After(5 * time.Second):
+		return 1
+	}
+}
+
+func runQuitBeforeRun(t *testing.T, mode string) {
+	cmd := exec.Command(os.Args[0], "-test.run=^$") //nolint:gosec
+	cmd.Env = append(os.Environ(), quitBeforeRunEnv+"="+mode)
+	out := &bytes.Buffer{}
+	cmd.Stdout, cmd.Stderr = out, out
+	require.NoError(t, cmd.Start())
+
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case err := <-done:
+		assert.NoError(t, err, out.String())
+	case <-time.After(10 * time.Second):
+		_ = cmd.Process.Kill()
+		t.Fatal("Run did not return after an earlier Quit")
 	}
 }

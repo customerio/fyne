@@ -34,7 +34,7 @@ import (
 )
 
 const (
-	tapMoveDecay        = 0.92                   // how much should the scroll continue decay on each frame?
+	tapMoveDecay        = 0.97                   // how much should the scroll continue decay on each frame?
 	tapMoveEndThreshold = 2.0                    // at what offset will we stop decaying?
 	tapMoveThreshold    = 4.0                    // how far can we move before it is a drag
 	tapSecondaryDelay   = 300 * time.Millisecond // how long before secondary tap
@@ -396,7 +396,7 @@ func (d *driver) paintWindow(window fyne.Window, s fyne.Size) {
 
 	draw := func(node *common.RenderCacheNode, pos fyne.Position) {
 		obj := node.Obj()
-		if intdriver.IsClip(obj) {
+		if node.IsClip() {
 			inner := clips.Push(pos, obj.Size())
 			c.Painter().StartClipping(inner.Rect())
 		}
@@ -407,7 +407,7 @@ func (d *driver) paintWindow(window fyne.Window, s fyne.Size) {
 		c.Painter().Paint(obj, pos, s, clips.Top())
 	}
 	afterDraw := func(node *common.RenderCacheNode, pos fyne.Position) {
-		if intdriver.IsClip(node.Obj()) {
+		if node.IsClip() {
 			c.Painter().StopClipping()
 			clips.Pop()
 			if top := clips.Top(); top != nil {
@@ -530,22 +530,10 @@ func (*driver) scrollCanvas(w *window, e mouse.ScrollEvent) {
 	pos := fyne.NewPos(scale.ToFyneCoordinate(w.canvas, int(e.X)),
 		scale.ToFyneCoordinate(w.canvas, int(e.Y))+tapYOffset)
 
-	co, objPos, _ := w.canvas.findObjectAtPositionMatching(pos, func(object fyne.CanvasObject) bool {
-		_, ok := object.(fyne.Scrollable)
-		return ok
-	})
-
-	wid, ok := co.(fyne.Scrollable)
-	if !ok {
-		return
-	}
-
-	wid.Scrolled(&fyne.ScrollEvent{
-		PointEvent: fyne.PointEvent{
-			Position:         objPos,
-			AbsolutePosition: pos,
-		},
-		Scrolled: fyne.NewDelta(0, e.ScrollY*common.ScrollSpeed),
+	delta := fyne.NewDelta(0, e.ScrollY*common.ScrollSpeed)
+	intdriver.SendScroll(pos, delta, func(test func(fyne.CanvasObject) bool) (fyne.CanvasObject, fyne.Position) {
+		co, objPos, _ := w.canvas.findObjectAtPositionMatching(pos, test)
+		return co, objPos
 	})
 }
 

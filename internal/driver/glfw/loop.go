@@ -109,9 +109,15 @@ func (*gLDriver) applyThemeToWindow(w fyne.Window) {
 	}
 }
 
-func (d *gLDriver) runGL() {
+func (d *gLDriver) runGL() (quitEarly bool) {
 	if !running.CompareAndSwap(false, true) {
-		return // Run was called twice.
+		return false
+	}
+	if d.quitBeforeRun.Load() {
+		running.Store(false)
+		// Later DoAndWait callers then run on their own goroutine instead of waiting on a loop that never starts.
+		funcQueue.stop()
+		return true
 	}
 
 	d.init()
@@ -149,6 +155,7 @@ func (d *gLDriver) runGL() {
 	if f := l.OnStopped(); f != nil {
 		l.QueueEvent(f)
 	}
+	return false
 }
 
 func (d *gLDriver) stepFrame() {

@@ -37,6 +37,15 @@ func init() {
 // TestMain makes sure that our driver is running on the main thread.
 // This must be done for some of our tests to function correctly.
 func TestMain(m *testing.M) {
+	if mode := os.Getenv(quitBeforeRunEnv); mode != "" {
+		d.Quit()
+		d.Run()
+		if mode == quitBeforeRunDoAndWait {
+			os.Exit(doAndWaitAfterQuitBeforeRun())
+		}
+		os.Exit(0)
+	}
+
 	d.init()
 
 	waitForStart := make(chan struct{})
@@ -87,6 +96,41 @@ func TestGLDriver_CreateSplashWindow(t *testing.T) {
 	assert.Equal(t, 0, w.viewport.GetAttrib(glfw.Decorated))
 	assert.False(t, w.Padded())
 	assert.True(t, w.centered)
+}
+
+func TestSystemScaleForWindow_XWayland(t *testing.T) {
+	if runtime.GOOS != "linux" && runtime.GOOS != "freebsd" && runtime.GOOS != "openbsd" && runtime.GOOS != "netbsd" {
+		t.Skip("XWayland is only relevant on Linux/BSD")
+	}
+	if build.IsWayland {
+		t.Skip("XWayland detection only applies on the X11 GLFW platform")
+	}
+
+	w := createWindow("Test")
+	defer w.Close()
+
+	dev := &glDevice{}
+
+	oldVal, oldSet := os.LookupEnv("WAYLAND_DISPLAY")
+	defer func() {
+		if oldSet {
+			os.Setenv("WAYLAND_DISPLAY", oldVal)
+		} else {
+			os.Unsetenv("WAYLAND_DISPLAY")
+		}
+	}()
+
+	os.Unsetenv("WAYLAND_DISPLAY")
+	runOnMain(func() {
+		assert.Equal(t, scaleAuto, dev.SystemScaleForWindow(w.window),
+			"without WAYLAND_DISPLAY set, should use scaleAuto (physical DPI detection)")
+	})
+
+	os.Setenv("WAYLAND_DISPLAY", "wayland-0")
+	runOnMain(func() {
+		assert.NotEqual(t, scaleAuto, dev.SystemScaleForWindow(w.window),
+			"with WAYLAND_DISPLAY set, should use GetContentScale() not scaleAuto")
+	})
 }
 
 func TestWindow_MinSize_Fixed(t *testing.T) {
@@ -352,13 +396,17 @@ func TestWindow_HandleHoverable(t *testing.T) {
 
 func TestWindow_HandleOutsideHoverableObject(t *testing.T) {
 	w := createWindow("Test")
-	test.ApplyTheme(t, internalTest.DarkTheme(theme.DefaultTheme()))
+	runOnMain(func() {
+		test.ApplyTheme(t, internalTest.DarkTheme(theme.DefaultTheme()))
+	})
 	l := widget.NewList(
 		func() int { return 2 },
 		func() fyne.CanvasObject { return widget.NewEntry() },
 		func(widget.ListItemID, fyne.CanvasObject) {},
 	)
-	l.Resize(fyne.NewSize(200, 300))
+	runOnMain(func() {
+		l.Resize(fyne.NewSize(200, 300))
+	})
 	w.SetContent(l)
 	w.SetFixedSize(true)
 	ensureCanvasSize(t, w, fyne.NewSize(45, 44))
@@ -1411,7 +1459,9 @@ func TestWindow_TappedSecondary_OnPrimaryOnlyTarget(t *testing.T) {
 
 func TestWindow_TappedIgnoresScrollerClip(t *testing.T) {
 	w := createWindow("Test")
-	fyne.CurrentApp().Settings().SetTheme(internalTest.DarkTheme(theme.DefaultTheme()))
+	runOnMain(func() {
+		fyne.CurrentApp().Settings().SetTheme(internalTest.DarkTheme(theme.DefaultTheme()))
+	})
 	rect := canvas.NewRectangle(color.White)
 	rect.SetMinSize(fyne.NewSize(100, 100))
 	tapped := false
@@ -1667,7 +1717,9 @@ func TestWindow_SetPadded(t *testing.T) {
 	} else {
 		menuHeight = canvas.NewText("", color.Black).MinSize().Height + theme.Padding()*2
 	}
-	fyne.CurrentApp().Settings().SetTheme(internalTest.DarkTheme(theme.DefaultTheme()))
+	runOnMain(func() {
+		fyne.CurrentApp().Settings().SetTheme(internalTest.DarkTheme(theme.DefaultTheme()))
+	})
 	tests := []struct {
 		name               string
 		padding            bool

@@ -2,14 +2,16 @@ package painter
 
 import (
 	"bytes"
+	"hash/maphash"
 	"image"
 	"image/color"
 	"image/draw"
+	"maps"
 	"math"
-	"reflect"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"unicode"
 
 	"github.com/go-text/render"
@@ -23,6 +25,7 @@ import (
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/internal/async"
 	"fyne.io/fyne/v2/internal/cache"
+	intTheme "fyne.io/fyne/v2/internal/theme"
 	"fyne.io/fyne/v2/lang"
 	"fyne.io/fyne/v2/theme"
 )
@@ -48,7 +51,10 @@ var (
 	loaded       bool
 )
 
-var shaper = &shaping.HarfbuzzShaper{}
+var (
+	shaper              = &shaping.HarfbuzzShaper{}
+	fontCacheGeneration atomic.Uint64
+)
 
 func loadMap() {
 	loaded = true
@@ -110,6 +116,7 @@ func lookupFaces(t, fallback fyne.Resource, additional []fyne.Resource, family s
 	for _, added := range additional {
 		faces.addFace(loadMeasureFont(added))
 	}
+	faces.loaded = len(faces.faces)
 
 	local := lookupLangFont(family, aspect)
 	if local != nil {
@@ -137,21 +144,11 @@ func CachedFontFace(style fyne.TextStyle, source fyne.Resource, o fyne.CanvasObj
 		return val
 	}
 
-	th := theme.CurrentForWidget(o)
-	font1 := th.Font(style)
-	// A scope's faces differ from the app's only by its theme's font, and every
-	// ThemeOverride makes a new scope on each Refresh. Key by that font so that
-	// scopes share an entry rather than each adding one that is never freed.
-	id := cacheID{style: style, font: font1}
-	if !hashable(font1) {
-		id = cacheID{style: style}
-		if o != nil { // for overridden themes get the cache key right
-			id.scope = cache.WidgetScopeID(o)
-		}
-	}
-
+	id := cacheID{style: style, scope: scopeOf(o)}
 	val, ok := fontCache.Load(id)
 	if !ok {
+		th := theme.CurrentForWidget(o)
+		font1 := th.Font(style)
 		var faces *dynamicFontMap
 
 		// Skip any nil fallback fonts — they can be nil when built with
@@ -181,6 +178,7 @@ func CachedFontFace(style fyne.TextStyle, source fyne.Resource, o fyne.CanvasObj
 				faces.addFace(loadMeasureFont(fallback))
 			}
 			faces.fixed = len(faces.faces)
+			faces.loaded = faces.fixed
 		default:
 			faces = lookupFaces(font1, theme.DefaultTextFont(), fallbacks, fontscan.SansSerif, style)
 		}
@@ -192,8 +190,21 @@ func CachedFontFace(style fyne.TextStyle, source fyne.Resource, o fyne.CanvasObj
 	return val
 }
 
+// scopeOf returns the theme scope that fonts for o are cached under.
+// An object outside any override is themed by the override being rendered, so it shares that override's scope.
+func scopeOf(o fyne.CanvasObject) string {
+	if o != nil {
+		if scope := cache.WidgetScopeID(o); scope != "" {
+			return scope
+		}
+	}
+
+	return intTheme.CurrentlyRenderingScope()
+}
+
 // ClearFontCache is used to remove cached fonts in the case that we wish to re-load Font faces
 func ClearFontCache() {
+	fontCacheGeneration.Add(1)
 	fontCache.Clear()
 	fontCustomCache.Clear()
 	parsedFonts.Clear()
@@ -208,6 +219,40 @@ func ClearFontCache() {
 	// clear, which each test app makes, keeps a full set of parsed fonts.
 	shaper = &shaping.HarfbuzzShaper{}
 	runBufferMut.Unlock()
+}
+
+// ReleaseFontScope drops the faces cached for a theme scope that is no longer in use,
+// and the strings shaped with them.
+func ReleaseFontScope(scope string) {
+	if scope == "" {
+		return
+	}
+	var released []*dynamicFontMap
+	var items []*FontCacheItem
+	fontCache.Range(func(id cacheID, item *FontCacheItem) bool {
+		if id.scope == scope {
+			fontCache.Delete(id)
+			if faces, ok := item.Fonts.(*dynamicFontMap); ok {
+				released = append(released, faces)
+				items = append(items, item)
+			}
+		}
+		return true
+	})
+	if len(released) == 0 {
+		return
+	}
+
+	runBufferMut.Lock()
+	maps.DeleteFunc(shapeCache, func(key shapeKey, _ *shapedString) bool {
+		return slices.Contains(released, key.faces)
+	})
+	var faces []*font.Face
+	for _, m := range released {
+		faces = append(faces, m.faces[:m.loaded]...)
+	}
+	runBufferMut.Unlock()
+	releaseFromAtlases(items, faces)
 }
 
 // DrawString draws a string into an image.
@@ -356,31 +401,23 @@ func rasteriseAtlasGlyph(dst *image.RGBA, g PlacedGlyph, fontSize, scale float32
 	RasteriseGlyph(dst, g, color.White, fontSize, scale, x, y, subX)
 }
 
-// hashable reports whether res can be used as a map key.
-func hashable(res fyne.Resource) bool {
-	return res != nil && reflect.ValueOf(res).Comparable()
-}
-
 // loadMeasureFont returns a new face for the font, which callers may use
 // without locking. Faces are not safe for concurrent use, but the parsed Font
 // they share is, so the parse is reused.
 func loadMeasureFont(data fyne.Resource) *font.Face {
-	// a theme may return a resource that cannot be a map key; parse it each time
-	shared := hashable(data)
-	if shared {
-		if ft, ok := parsedFonts.Load(data); ok {
-			return font.NewFace(ft)
-		}
+	content := data.Content()
+	// Keyed by content, as a theme may return a new resource for the same font on each call.
+	key := maphash.Bytes(parsedFontSeed, content)
+	if ft, ok := parsedFonts.Load(key); ok {
+		return font.NewFace(ft)
 	}
-	loaded, err := font.ParseTTF(bytes.NewReader(data.Content()))
+	loaded, err := font.ParseTTF(bytes.NewReader(content))
 	if err != nil {
 		fyne.LogError("font load error", err)
 		return nil
 	}
-	if shared {
-		parsedFonts.Store(data, loaded.Font)
-		rememberFontSource(loaded.Font, data.Content())
-	}
+	parsedFonts.Store(key, loaded.Font)
+	rememberFontSource(loaded.Font, content)
 	return loaded
 }
 
@@ -400,10 +437,7 @@ func RenderedTextSize(text string, fontSize float32, style fyne.TextStyle, sourc
 
 // RenderedTextSizeFor measures text in the fonts of the theme scope o is in.
 func RenderedTextSizeFor(o fyne.CanvasObject, text string, fontSize float32, style fyne.TextStyle, source fyne.Resource) (size fyne.Size, baseline float32) {
-	scope := ""
-	if o != nil {
-		scope = cache.WidgetScopeID(o)
-	}
+	scope := scopeOf(o)
 	size, base := cache.GetFontMetrics(text, fontSize, style, source, scope)
 	if base != 0 {
 		return size, base
@@ -611,6 +645,7 @@ func layoutRun(out shaping.Output, x, scale float32, cb func(shaping.Output, flo
 
 			adv = 0
 			start = i + 1
+			continue
 		}
 		adv += g.Advance
 	}
@@ -810,7 +845,6 @@ type FontCacheItem struct {
 
 type cacheID struct {
 	style fyne.TextStyle
-	font  fyne.Resource
 	scope string
 }
 
@@ -821,7 +855,8 @@ var (
 	// parsedFonts holds each font resource parsed once. Every style's face list
 	// includes the fallback and emoji fonts, and parsing the emoji font alone
 	// takes several MB, so parsing per style multiplied that.
-	parsedFonts async.Map[fyne.Resource, *font.Font]
+	parsedFonts    async.Map[uint64, *font.Font]
+	parsedFontSeed = maphash.MakeSeed()
 )
 
 type noopLogger struct{}
@@ -832,6 +867,7 @@ type dynamicFontMap struct {
 	faces  []*font.Face
 	family string
 	fixed  int // how many of faces were set up with the map, before lookups added any
+	loaded int // how many of faces were loaded for this map alone; the system font map shares the rest between maps
 }
 
 func (d *dynamicFontMap) ResolveFace(r rune) *font.Face {
