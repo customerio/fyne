@@ -524,10 +524,7 @@ func (w *window) processMouseClicked(button desktop.MouseButton, action action, 
 		AbsolutePosition: mousePos,
 	}
 
-	var overlayBeforePress fyne.CanvasObject
-	if action == press {
-		overlayBeforePress = w.canvas.Overlays().Top()
-	}
+	overlayBeforePress := w.canvas.Overlays().Top()
 
 	coMouse := co
 	if wid, ok := co.(desktop.Mouseable); ok {
@@ -540,36 +537,8 @@ func (w *window) processMouseClicked(button desktop.MouseButton, action action, 
 		w.mouseClickedHandleMouseable(mev, action, wid)
 	}
 
-	// A press opened an overlay if a new one is on top and the one that was on top,
-	// if any, is still showing beneath it; closing an overlay does not count.
-	if action == press {
-		top := w.canvas.Overlays().Top()
-		if top != overlayBeforePress && (overlayBeforePress == nil || slices.Contains(w.canvas.Overlays().List(), overlayBeforePress)) {
-			w.mouseOpenedOverlay |= button
-		} else {
-			w.mouseOpenedOverlay &^= button
-		}
-	}
-	// When this button's press opened a new top overlay, neither that press nor its
-	// release is a click away from the focus the press placed in the overlay.
-	openedOverlay := w.mouseOpenedOverlay&button != 0
-	if action == release {
-		w.mouseOpenedOverlay &^= button
-	}
-
-	focused := w.canvas.Focused()
-	if wid, ok := co.(fyne.Focusable); !openedOverlay && (!ok || wid != focused) {
-		ignore := false
-		if focusedObj, ok := focused.(fyne.CanvasObject); ok {
-			found, _, _ := w.findObjectAtPositionMatching(w.canvas, mousePos, func(object fyne.CanvasObject) bool {
-				return object == focusedObj
-			})
-			ignore = found != nil
-		}
-
-		if !ignore { // if the currently focused widget is under the mouse then ignore this tap unfocus
-			w.canvas.Unfocus()
-		}
+	if !w.clickOpenedOverlay(button, action, overlayBeforePress) {
+		w.unfocusClickedAway(co, mousePos)
 	}
 
 	switch action {
@@ -627,6 +596,49 @@ func (w *window) processMouseClicked(button desktop.MouseButton, action action, 
 	if action == release && button == desktop.MouseButtonPrimary && !mouseDragStarted {
 		w.mouseClickedHandleTapDoubleTap(co, ev)
 	}
+}
+
+// clickOpenedOverlay reports whether this button's press opened a new top overlay,
+// so that neither the press nor its release is a click away from the focus the
+// press placed in the overlay. On a press it records the outcome for the button,
+// given the top overlay from before the press was handled; a release clears it.
+// A press opened an overlay if a new one is on top and the one that was on top,
+// if any, is still showing beneath it; closing an overlay does not count.
+func (w *window) clickOpenedOverlay(button desktop.MouseButton, action action, overlayBeforePress fyne.CanvasObject) bool {
+	if action == press {
+		top := w.canvas.Overlays().Top()
+		if top != overlayBeforePress && (overlayBeforePress == nil || slices.Contains(w.canvas.Overlays().List(), overlayBeforePress)) {
+			w.mouseOpenedOverlay |= button
+		} else {
+			w.mouseOpenedOverlay &^= button
+		}
+	}
+
+	opened := w.mouseOpenedOverlay&button != 0
+	if action == release {
+		w.mouseOpenedOverlay &^= button
+	}
+	return opened
+}
+
+// unfocusClickedAway unfocuses the focused object when a click lands on something
+// else and the focused object is not under the pointer.
+func (w *window) unfocusClickedAway(co fyne.CanvasObject, mousePos fyne.Position) {
+	focused := w.canvas.Focused()
+	if wid, ok := co.(fyne.Focusable); ok && wid == focused {
+		return
+	}
+
+	if focusedObj, ok := focused.(fyne.CanvasObject); ok {
+		found, _, _ := w.findObjectAtPositionMatching(w.canvas, mousePos, func(object fyne.CanvasObject) bool {
+			return object == focusedObj
+		})
+		if found != nil { // if the currently focused widget is under the mouse then ignore this tap unfocus
+			return
+		}
+	}
+
+	w.canvas.Unfocus()
 }
 
 // refreshMousePosOnPress moves the pointer to where the cursor really is, so a press

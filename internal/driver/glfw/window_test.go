@@ -2522,7 +2522,7 @@ func (p *pressAction) MouseDown(*desktop.MouseEvent) {
 	p.onDown()
 }
 
-func (p *pressAction) MouseUp(*desktop.MouseEvent) {}
+func (*pressAction) MouseUp(*desktop.MouseEvent) {}
 
 type draggableMouseableObject struct {
 	*canvas.Rectangle
