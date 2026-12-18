@@ -1843,6 +1843,123 @@ func TestWindow_CollectionEmptyAreaUnfocus(t *testing.T) {
 	}
 }
 
+func TestWindow_PressOpeningOverlayKeepsFocusThroughRelease(t *testing.T) {
+	w := createWindow("Test")
+	entry := widget.NewEntry()
+	opener := &pressAction{Rectangle: canvas.NewRectangle(color.White)}
+	opener.onDown = func() {
+		widget.NewModalPopUp(entry, w.canvas).Show()
+		w.canvas.Focus(entry)
+	}
+	w.SetContent(opener)
+	w.Resize(fyne.NewSize(200, 200))
+	repaintWindow(w)
+
+	var opened bool
+	var afterPress, afterRelease fyne.Focusable
+	runOnMain(func() {
+		w.moveMouse(5, 5) // over the opener, and then over the popup's background
+		w.mouseClicked(w.viewport, glfw.MouseButton1, glfw.Press, 0)
+		opened = w.canvas.Overlays().Top() != nil
+		afterPress = w.canvas.Focused()
+
+		w.mouseClicked(w.viewport, glfw.MouseButton1, glfw.Release, 0)
+		afterRelease = w.canvas.Focused()
+	})
+
+	require.True(t, opened, "the press opened the popup")
+	assert.Equal(t, entry, afterPress, "focused after the press")
+	assert.Equal(t, entry, afterRelease, "focused after the release")
+}
+
+func TestWindow_SecondaryClickWhilePressOpenedOverlayUnfocuses(t *testing.T) {
+	w := createWindow("Test")
+	entry := widget.NewEntry()
+	opener := &pressAction{Rectangle: canvas.NewRectangle(color.White)}
+	opener.onDown = func() {
+		widget.NewModalPopUp(entry, w.canvas).Show()
+		w.canvas.Focus(entry)
+	}
+	w.SetContent(opener)
+	w.Resize(fyne.NewSize(200, 200))
+	repaintWindow(w)
+
+	var afterPrimaryPress, afterSecondaryClick fyne.Focusable
+	runOnMain(func() {
+		w.moveMouse(5, 5) // over the opener, and then over the popup's background
+		w.mouseClicked(w.viewport, glfw.MouseButton1, glfw.Press, 0)
+		afterPrimaryPress = w.canvas.Focused()
+
+		// with the primary still held, a secondary click on the popup's background
+		w.mouseClicked(w.viewport, glfw.MouseButton2, glfw.Press, 0)
+		w.mouseClicked(w.viewport, glfw.MouseButton2, glfw.Release, 0)
+		afterSecondaryClick = w.canvas.Focused()
+
+		w.mouseClicked(w.viewport, glfw.MouseButton1, glfw.Release, 0)
+	})
+
+	assert.Equal(t, entry, afterPrimaryPress, "focused after the primary press")
+	assert.Nil(t, afterSecondaryClick, "unfocused by the secondary click")
+}
+
+func TestWindow_PressClosingOverlayUnfocuses(t *testing.T) {
+	w := createWindow("Test")
+	entry := widget.NewEntry()
+	w.SetContent(container.NewVBox(entry))
+	w.Resize(fyne.NewSize(200, 200))
+	repaintWindow(w)
+
+	var pop *widget.PopUp
+	closer := &pressAction{Rectangle: canvas.NewRectangle(color.White)}
+	closer.SetMinSize(fyne.NewSize(50, 50))
+	closer.onDown = func() { pop.Hide() }
+
+	var focusedBefore, focusedAfter fyne.Focusable
+	var closed bool
+	runOnMain(func() {
+		w.canvas.Focus(entry)
+		focusedBefore = w.canvas.Focused()
+		pop = widget.NewModalPopUp(closer, w.canvas)
+		pop.Show()
+
+		w.moveMouse(100, 100) // over the closer, in the middle of the popup, away from the entry
+		w.mouseClicked(w.viewport, glfw.MouseButton1, glfw.Press, 0)
+		w.mouseClicked(w.viewport, glfw.MouseButton1, glfw.Release, 0)
+		closed = w.canvas.Overlays().Top() == nil
+		focusedAfter = w.canvas.Focused()
+	})
+
+	require.Equal(t, entry, focusedBefore)
+	require.True(t, closed, "the press closed the popup")
+	assert.Nil(t, focusedAfter)
+}
+
+func TestWindow_ClickOnOpenOverlayBackgroundUnfocuses(t *testing.T) {
+	w := createWindow("Test")
+	entry := widget.NewEntry()
+	w.SetContent(canvas.NewRectangle(color.White))
+	w.Resize(fyne.NewSize(200, 200))
+	repaintWindow(w)
+
+	var focusedBefore, focusedAfter fyne.Focusable
+	var open bool
+	runOnMain(func() {
+		widget.NewModalPopUp(entry, w.canvas).Show()
+		w.canvas.Focus(entry)
+		focusedBefore = w.canvas.Focused()
+
+		w.moveMouse(5, 5) // over the popup's background, away from the entry
+		w.mouseClicked(w.viewport, glfw.MouseButton1, glfw.Press, 0)
+		w.mouseClicked(w.viewport, glfw.MouseButton1, glfw.Release, 0)
+		open = w.canvas.Overlays().Top() != nil
+		focusedAfter = w.canvas.Focused()
+	})
+
+	require.Equal(t, entry, focusedBefore)
+	assert.True(t, open, "the popup stays open")
+	assert.Nil(t, focusedAfter)
+}
+
 func TestWindow_CaptureTypedShortcut(t *testing.T) {
 	w := createWindow("Test")
 	content := &typedShortcutable{}
@@ -2394,6 +2511,18 @@ func (m *mouseable) popMouseEvent() (e any) {
 	e, m.mouseEvents = pop(m.mouseEvents)
 	return e
 }
+
+// pressAction runs onDown when a mouse button is pressed on it.
+type pressAction struct {
+	*canvas.Rectangle
+	onDown func()
+}
+
+func (p *pressAction) MouseDown(*desktop.MouseEvent) {
+	p.onDown()
+}
+
+func (*pressAction) MouseUp(*desktop.MouseEvent) {}
 
 type draggableMouseableObject struct {
 	*canvas.Rectangle
