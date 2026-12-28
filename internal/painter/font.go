@@ -49,6 +49,7 @@ var (
 	fm           *fontscan.FontMap
 	fontScanLock sync.Mutex
 	loaded       bool
+	systemLang   language.LangID
 )
 
 var (
@@ -58,6 +59,7 @@ var (
 
 func loadMap() {
 	loaded = true
+	systemLang, _ = language.NewLangID(language.NewLanguage(lang.SystemLocale().LanguageString()))
 
 	fm = fontscan.NewFontMap(noopLogger{})
 	err := loadSystemFonts(fm)
@@ -78,8 +80,7 @@ func lookupLangFont(family string, aspect font.Aspect) *font.Face {
 	}
 
 	fm.SetQuery(fontscan.Query{Families: []string{family}, Aspect: aspect})
-	l, _ := language.NewLangID(language.NewLanguage(lang.SystemLocale().LanguageString()))
-	return fm.ResolveFaceForLang(l)
+	return fm.ResolveFaceForLang(systemLang)
 }
 
 func lookupRuneFont(r rune, family string, aspect font.Aspect) *font.Face {
@@ -202,13 +203,29 @@ func scopeOf(o fyne.CanvasObject) string {
 	return intTheme.CurrentlyRenderingScope()
 }
 
+const parsedFontsMax = 64
+
 // ClearFontCache is used to remove cached fonts in the case that we wish to re-load Font faces
 func ClearFontCache() {
+	ClearFontFaces()
+	parsedFonts.Clear()
+	parsedFontCount.Store(0)
+	forgetNativeFonts()
+}
+
+// ClearFontFaces drops cached per-style and per-scope font faces and shaped
+// runs while keeping parsedFonts, which is keyed by font content, so a new
+// test app or test theme switch builds fresh faces without parsing the same
+// TTF bytes again.
+func ClearFontFaces() {
 	fontCacheGeneration.Add(1)
 	fontCache.Clear()
 	fontCustomCache.Clear()
-	parsedFonts.Clear()
-	forgetNativeFonts()
+	if parsedFontCount.Load() > parsedFontsMax {
+		parsedFonts.Clear()
+		parsedFontCount.Store(0)
+		forgetNativeFonts()
+	}
 
 	runBufferMut.Lock()
 	clear(shapeCache)
@@ -416,7 +433,10 @@ func loadMeasureFont(data fyne.Resource) *font.Face {
 		fyne.LogError("font load error", err)
 		return nil
 	}
-	parsedFonts.Store(key, loaded.Font)
+	if ft, already := parsedFonts.LoadOrStore(key, loaded.Font); already {
+		return font.NewFace(ft)
+	}
+	parsedFontCount.Add(1)
 	rememberFontSource(loaded.Font, content)
 	return loaded
 }
@@ -855,8 +875,9 @@ var (
 	// parsedFonts holds each font resource parsed once. Every style's face list
 	// includes the fallback and emoji fonts, and parsing the emoji font alone
 	// takes several MB, so parsing per style multiplied that.
-	parsedFonts    async.Map[uint64, *font.Font]
-	parsedFontSeed = maphash.MakeSeed()
+	parsedFonts     async.Map[uint64, *font.Font]
+	parsedFontCount atomic.Int64
+	parsedFontSeed  = maphash.MakeSeed()
 )
 
 type noopLogger struct{}
