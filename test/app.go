@@ -289,11 +289,16 @@ var _ interface{ RefreshFonts() } = (*testSettings)(nil)
 
 // RefreshFonts applies the settings again, so the font caches clear and every window draws again.
 func (s *testSettings) RefreshFonts() {
-	painter.ClearFontCache()
-	s.apply()
+	s.applyClearing(painter.ClearFontCache)
 }
 
+// apply applies the settings, keeping the parsed fonts: a theme change in a
+// test builds new faces from fonts it has usually parsed already.
 func (s *testSettings) apply() {
+	s.applyClearing(painter.ClearFontFaces)
+}
+
+func (s *testSettings) applyClearing(clearFonts func()) {
 	s.propertyLock.RLock()
 	listeners := s.changeListeners
 	listenersFns := s.listeners
@@ -304,7 +309,7 @@ func (s *testSettings) apply() {
 	}
 
 	s.app.propertyLock.Lock()
-	painter.ClearFontFaces()
+	clearFonts()
 	cache.ResetThemeCaches()
 	intapp.ApplySettings(s, s.app)
 	s.app.propertyLock.Unlock()
