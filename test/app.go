@@ -209,7 +209,7 @@ func NewApp() fyne.App {
 	intwidget.AlwaysShowScrollBars.Store(true)
 	root, _ := store.docRootURI()
 	store.Docs = &internal.Docs{RootDocURI: root}
-	painter.ClearFontCache()
+	painter.ClearFontFaces()
 	cache.ResetThemeCaches()
 	fyne.SetCurrentApp(testApp)
 
@@ -289,6 +289,7 @@ var _ interface{ RefreshFonts() } = (*testSettings)(nil)
 
 // RefreshFonts applies the settings again, so the font caches clear and every window draws again.
 func (s *testSettings) RefreshFonts() {
+	painter.ClearFontCache()
 	s.apply()
 }
 
@@ -303,7 +304,7 @@ func (s *testSettings) apply() {
 	}
 
 	s.app.propertyLock.Lock()
-	painter.ClearFontCache()
+	painter.ClearFontFaces()
 	cache.ResetThemeCaches()
 	intapp.ApplySettings(s, s.app)
 	s.app.propertyLock.Unlock()
