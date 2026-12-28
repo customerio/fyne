@@ -49,7 +49,11 @@ var (
 	fm           *fontscan.FontMap
 	fontScanLock sync.Mutex
 	loaded       bool
-	systemLang   language.LangID
+	// systemLang is the system locale's language, read once with the system
+	// font map: finding it may run a subprocess on macOS, so it is not read
+	// per lookup. A locale changed later, LANG set by a test included, does
+	// not change which local face lookupLangFont picks in this process.
+	systemLang language.LangID
 )
 
 var (
@@ -216,7 +220,8 @@ func ClearFontCache() {
 // ClearFontFaces drops cached per-style and per-scope font faces and shaped
 // runs while keeping parsedFonts, which is keyed by font content, so a new
 // test app or test theme switch builds fresh faces without parsing the same
-// TTF bytes again.
+// TTF bytes again. Once more than parsedFontsMax fonts have been parsed it
+// clears parsedFonts and releases the native fonts too, as ClearFontCache does.
 func ClearFontFaces() {
 	fontCacheGeneration.Add(1)
 	fontCache.Clear()
@@ -236,6 +241,12 @@ func ClearFontFaces() {
 	// clear, which each test app makes, keeps a full set of parsed fonts.
 	shaper = &shaping.HarfbuzzShaper{}
 	runBufferMut.Unlock()
+}
+
+// ParsedFontCount reports about how many font resources are held parsed, so
+// tests can tell which font caches a reset kept.
+func ParsedFontCount() int64 {
+	return parsedFontCount.Load()
 }
 
 // ReleaseFontScope drops the faces cached for a theme scope that is no longer in use,
@@ -875,7 +886,10 @@ var (
 	// parsedFonts holds each font resource parsed once. Every style's face list
 	// includes the fallback and emoji fonts, and parsing the emoji font alone
 	// takes several MB, so parsing per style multiplied that.
-	parsedFonts     async.Map[uint64, *font.Font]
+	parsedFonts async.Map[uint64, *font.Font]
+	// parsedFontCount approximates parsedFonts' size, for the parsedFontsMax
+	// cap. It is updated apart from the map, so a parse racing a clear can
+	// leave it off by one; it is a soft bound, never an exact count.
 	parsedFontCount atomic.Int64
 	parsedFontSeed  = maphash.MakeSeed()
 )
