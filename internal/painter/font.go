@@ -166,7 +166,7 @@ func CachedFontFace(style fyne.TextStyle, source fyne.Resource, o fyne.CanvasObj
 	// faces or shaped runs.
 	if scope != "" {
 		rootFont := rootTheme().Font(style)
-		if style.Symbol || sameFontResource(font1, rootFont) {
+		if sameFontResource(font1, rootFont) {
 			return cachedFontFaceFor(style, "", rootFont)
 		}
 	}
@@ -210,11 +210,17 @@ func cachedFontFaceFor(style fyne.TextStyle, scope string, font1 fyne.Resource) 
 		case style.Italic:
 			faces = lookupFaces(font1, theme.DefaultTextItalicFont(), fallbacks, fontscan.SansSerif, style)
 		case style.Symbol:
-			th := theme.SymbolFont()
+			// Build from the font the caller resolved for this scope, never
+			// theme.SymbolFont(): that reads whichever override is rendering,
+			// which would leak into the shared unscoped entry.
 			fallback := theme.DefaultSymbolFont()
+			sym := font1
+			if sym == nil {
+				sym = fallback
+			}
 			faces = &dynamicFontMap{family: fontscan.SansSerif}
-			faces.addFace(loadMeasureFont(th))
-			if th != fallback {
+			faces.addFace(loadMeasureFont(sym))
+			if sym != fallback {
 				faces.addFace(loadMeasureFont(fallback))
 			}
 			faces.fixed = len(faces.faces)

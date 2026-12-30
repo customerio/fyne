@@ -3,12 +3,14 @@ package painter
 import (
 	"testing"
 
+	"github.com/go-text/typesetting/font"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/internal/cache"
+	intTheme "fyne.io/fyne/v2/internal/theme"
 	"fyne.io/fyne/v2/theme"
 )
 
@@ -100,6 +102,69 @@ func TestCachedFontFace_ColorOnlyOverrideSharesRootFaces(t *testing.T) {
 	assert.Same(t, root, CachedFontFace(fyne.TextStyle{}, nil, nil), "releasing a shared override must not evict root faces")
 	assert.Contains(t, shapeCache, shapeKey{text: "shared", faces: root.Fonts.(*dynamicFontMap), size: float32ToFixed266(14)})
 }
+
+// symbolFontTheme overrides only the symbol font.
+type symbolFontTheme struct {
+	fyne.Theme
+	symbol fyne.Resource
+}
+
+func (s symbolFontTheme) Font(style fyne.TextStyle) fyne.Resource {
+	if style.Symbol {
+		return s.symbol
+	}
+	return s.Theme.Font(style)
+}
+
+func firstFace(t *testing.T, item *FontCacheItem) *font.Face {
+	t.Helper()
+	faces, ok := item.Fonts.(*dynamicFontMap)
+	require.True(t, ok)
+	require.NotEmpty(t, faces.faces)
+	return faces.faces[0]
+}
+
+func TestCachedFontFace_SymbolOverrideDoesNotPoisonRoot(t *testing.T) {
+	ClearFontCache()
+	th := symbolFontTheme{theme.DefaultTheme(), theme.DefaultTextFont()}
+	text := canvas.NewText("x", nil)
+	scope := cache.OverrideTheme(text, th)
+
+	// The first symbol face is asked for while the override renders, so
+	// theme.Current() is the override's theme.
+	intTheme.PushRenderingTheme(th, scope)
+	scoped := CachedFontFace(fyne.TextStyle{Symbol: true}, nil, text)
+	intTheme.PopRenderingTheme()
+	root := CachedFontFace(fyne.TextStyle{Symbol: true}, nil, nil)
+
+	assert.NotSame(t, root, scoped, "an override with its own symbol font gets its own faces")
+	assert.Same(t, loadMeasureFont(theme.DefaultTextFont()).Font, firstFace(t, scoped).Font)
+	assert.Same(t, loadMeasureFont(theme.DefaultSymbolFont()).Font, firstFace(t, root).Font,
+		"the unscoped symbol faces must come from the app theme")
+}
+
+func TestCachedFontFace_SymbolOverrideAfterRootKeepsItsFont(t *testing.T) {
+	ClearFontCache()
+	root := CachedFontFace(fyne.TextStyle{Symbol: true}, nil, nil)
+	text := canvas.NewText("x", nil)
+	cache.OverrideTheme(text, symbolFontTheme{theme.DefaultTheme(), theme.DefaultTextFont()})
+
+	scoped := CachedFontFace(fyne.TextStyle{Symbol: true}, nil, text)
+	assert.NotSame(t, root, scoped)
+	assert.Same(t, loadMeasureFont(theme.DefaultTextFont()).Font, firstFace(t, scoped).Font)
+}
+
+func TestCachedFontFace_SameSymbolFontOverrideSharesRoot(t *testing.T) {
+	ClearFontCache()
+	root := CachedFontFace(fyne.TextStyle{Symbol: true}, nil, nil)
+	text := canvas.NewText("x", nil)
+	cache.OverrideTheme(text, colorOnlyTheme{theme.Current()})
+
+	assert.Same(t, root, CachedFontFace(fyne.TextStyle{Symbol: true}, nil, text))
+}
+
+// colorOnlyTheme changes nothing about fonts.
+type colorOnlyTheme struct{ fyne.Theme }
 
 func TestReleaseFontScope_DropsShapedStrings(t *testing.T) {
 	ClearFontCache()
