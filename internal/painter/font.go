@@ -149,11 +149,46 @@ func CachedFontFace(style fyne.TextStyle, source fyne.Resource, o fyne.CanvasObj
 		return val
 	}
 
-	id := cacheID{style: style, scope: scopeOf(o)}
+	scope := scopeOf(o)
+	id := cacheID{style: style, scope: scope}
+	if val, ok := fontCache.Load(id); ok {
+		return val
+	}
+
+	th := theme.CurrentForWidget(o)
+	font1 := th.Font(style)
+
+	// When a ThemeOverride only changes colors or sizes (not the font for this
+	// style), share the unscoped root theme's FontCacheItem instead of building
+	// duplicate faces, re-querying system fonts, and missing shapeCache / glyph
+	// atlases on every ThemeOverride instance. Do not store the shared item
+	// under id.scope so ReleaseFontScope(scope) cannot evict the root theme's
+	// faces or shaped runs.
+	if scope != "" {
+		rootFont := rootTheme().Font(style)
+		if style.Symbol || sameFontResource(font1, rootFont) {
+			return cachedFontFaceFor(style, "", rootFont)
+		}
+	}
+
+	return cachedFontFaceFor(style, scope, font1)
+}
+
+func rootTheme() fyne.Theme {
+	app := fyne.CurrentApp()
+	if app == nil {
+		return theme.DefaultTheme()
+	}
+	if th := app.Settings().Theme(); th != nil {
+		return th
+	}
+	return theme.DefaultTheme()
+}
+
+func cachedFontFaceFor(style fyne.TextStyle, scope string, font1 fyne.Resource) *FontCacheItem {
+	id := cacheID{style: style, scope: scope}
 	val, ok := fontCache.Load(id)
 	if !ok {
-		th := theme.CurrentForWidget(o)
-		font1 := th.Font(style)
 		var faces *dynamicFontMap
 
 		// Skip any nil fallback fonts — they can be nil when built with
@@ -195,6 +230,20 @@ func CachedFontFace(style fyne.TextStyle, source fyne.Resource, o fyne.CanvasObj
 	return val
 }
 
+// sameFontResource reports whether a and b are the exact same static font
+// resource without hashing their bytes or panicking on non-comparable types.
+func sameFontResource(a, b fyne.Resource) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	if sa, ok := a.(*fyne.StaticResource); ok {
+		if sb, ok := b.(*fyne.StaticResource); ok {
+			return sa == sb
+		}
+	}
+	return false
+}
+
 // scopeOf returns the theme scope that fonts for o are cached under.
 // An object outside any override is themed by the override being rendered, so it shares that override's scope.
 func scopeOf(o fyne.CanvasObject) string {
@@ -213,7 +262,9 @@ const parsedFontsMax = 64
 func ClearFontCache() {
 	ClearFontFaces()
 	parsedFonts.Clear()
+	parsedFontsByStatic.Clear()
 	parsedFontCount.Store(0)
+	parsedStaticCount.Store(0)
 	forgetNativeFonts()
 }
 
@@ -228,7 +279,9 @@ func ClearFontFaces() {
 	fontCustomCache.Clear()
 	if parsedFontCount.Load() > parsedFontsMax {
 		parsedFonts.Clear()
+		parsedFontsByStatic.Clear()
 		parsedFontCount.Store(0)
+		parsedStaticCount.Store(0)
 		forgetNativeFonts()
 	}
 
@@ -433,10 +486,16 @@ func rasteriseAtlasGlyph(dst *image.RGBA, g PlacedGlyph, fontSize, scale float32
 // without locking. Faces are not safe for concurrent use, but the parsed Font
 // they share is, so the parse is reused.
 func loadMeasureFont(data fyne.Resource) *font.Face {
+	if sr, ok := data.(*fyne.StaticResource); ok {
+		if ft, ok := parsedFontsByStatic.Load(sr); ok {
+			return font.NewFace(ft)
+		}
+	}
 	content := data.Content()
 	// Keyed by content, as a theme may return a new resource for the same font on each call.
 	key := maphash.Bytes(parsedFontSeed, content)
 	if ft, ok := parsedFonts.Load(key); ok {
+		rememberStaticFont(data, ft)
 		return font.NewFace(ft)
 	}
 	loaded, err := font.ParseTTF(bytes.NewReader(content))
@@ -445,11 +504,25 @@ func loadMeasureFont(data fyne.Resource) *font.Face {
 		return nil
 	}
 	if ft, already := parsedFonts.LoadOrStore(key, loaded.Font); already {
+		rememberStaticFont(data, ft)
 		return font.NewFace(ft)
 	}
+	rememberStaticFont(data, loaded.Font)
 	parsedFontCount.Add(1)
 	rememberFontSource(loaded.Font, content)
 	return loaded
+}
+
+func rememberStaticFont(data fyne.Resource, ft *font.Font) {
+	sr, ok := data.(*fyne.StaticResource)
+	if !ok {
+		return
+	}
+	if parsedStaticCount.Add(1) > parsedFontsMax*4 {
+		parsedFontsByStatic.Clear()
+		parsedStaticCount.Store(1)
+	}
+	parsedFontsByStatic.Store(sr, ft)
 }
 
 // MeasureString returns how far dot would advance by drawing s with f.
@@ -887,11 +960,16 @@ var (
 	// includes the fallback and emoji fonts, and parsing the emoji font alone
 	// takes several MB, so parsing per style multiplied that.
 	parsedFonts async.Map[uint64, *font.Font]
+	// parsedFontsByStatic avoids hashing multi-megabyte embedded TTFs (such as
+	// NotoColorEmoji) on every face lookup when the same *fyne.StaticResource
+	// pointer is returned repeatedly. Bounded and cleared alongside parsedFonts.
+	parsedFontsByStatic async.Map[*fyne.StaticResource, *font.Font]
 	// parsedFontCount approximates parsedFonts' size, for the parsedFontsMax
 	// cap. It is updated apart from the map, so a parse racing a clear can
 	// leave it off by one; it is a soft bound, never an exact count.
-	parsedFontCount atomic.Int64
-	parsedFontSeed  = maphash.MakeSeed()
+	parsedFontCount   atomic.Int64
+	parsedStaticCount atomic.Int64
+	parsedFontSeed    = maphash.MakeSeed()
 )
 
 type noopLogger struct{}

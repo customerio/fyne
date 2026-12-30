@@ -81,10 +81,31 @@ func TestCachedFontFace_ThemeWithNewResourcePerCall(t *testing.T) {
 	assert.Equal(t, parsed, mapLength(&parsedFonts))
 }
 
+func TestCachedFontFace_ColorOnlyOverrideSharesRootFaces(t *testing.T) {
+	ClearFontCache()
+	root := CachedFontFace(fyne.TextStyle{}, nil, nil)
+	entries := mapLength(&fontCache)
+
+	a, b := canvas.NewText("a", nil), canvas.NewText("b", nil)
+	scopeA := cache.OverrideTheme(a, scopeFontTheme{theme.Current(), theme.Current().Font(fyne.TextStyle{})})
+	scopeB := cache.OverrideTheme(b, scopeFontTheme{theme.Current(), theme.Current().Font(fyne.TextStyle{})})
+
+	assert.Same(t, root, CachedFontFace(fyne.TextStyle{}, nil, a))
+	assert.Same(t, root, CachedFontFace(fyne.TextStyle{}, nil, b))
+	assert.Equal(t, entries, mapLength(&fontCache), "color/size-only overrides should not allocate scoped fontCache entries")
+
+	MeasureString(root.Fonts, "shared", 14, fyne.TextStyle{})
+	ReleaseFontScope(scopeA)
+	ReleaseFontScope(scopeB)
+	assert.Same(t, root, CachedFontFace(fyne.TextStyle{}, nil, nil), "releasing a shared override must not evict root faces")
+	assert.Contains(t, shapeCache, shapeKey{text: "shared", faces: root.Fonts.(*dynamicFontMap), size: float32ToFixed266(14)})
+}
+
 func TestReleaseFontScope_DropsShapedStrings(t *testing.T) {
 	ClearFontCache()
 	text := canvas.NewText("text", nil)
-	scope := cache.OverrideTheme(text, scopeFontTheme{theme.DefaultTheme(), theme.DefaultTextFont()})
+	// Use a font distinct from the root theme so the override owns its own scope entry.
+	scope := cache.OverrideTheme(text, scopeFontTheme{theme.DefaultTheme(), theme.DefaultSymbolFont()})
 	scoped := CachedFontFace(fyne.TextStyle{}, nil, text)
 	app := CachedFontFace(fyne.TextStyle{}, nil, nil)
 	MeasureString(scoped.Fonts, "scoped", 14, fyne.TextStyle{})

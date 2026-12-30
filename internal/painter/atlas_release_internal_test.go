@@ -25,7 +25,8 @@ func (discardTexture) ResizeAtlas(int)                   {}
 // ThemeOverride refreshed n times does, calling released with each scope's
 // font cache item once that scope is released.
 func refreshThemeOverride(t *testing.T, atlas *GlyphAtlas, text *canvas.Text, n int, released func(*FontCacheItem)) {
-	th := scopeFontTheme{theme.DefaultTheme(), theme.DefaultTextFont()}
+	// Use a font distinct from the root theme so each scope allocates and releases its own faces.
+	th := scopeFontTheme{theme.DefaultTheme(), theme.DefaultSymbolFont()}
 	scope := rescope(text, th, "")
 	for range n {
 		_, ok := atlas.TextQuads(nil, text, fyne.Position{}, 1, 0, 1000, discardTexture{})
