@@ -10,9 +10,11 @@ import (
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
+	"fyne.io/fyne/v2/internal/cache"
 	"fyne.io/fyne/v2/internal/painter"
 	intTest "fyne.io/fyne/v2/internal/test"
 	"fyne.io/fyne/v2/test"
+	"fyne.io/fyne/v2/theme"
 )
 
 func TestCachedFontFace(t *testing.T) {
@@ -200,5 +202,43 @@ func BenchmarkCachedFontFace_AllStyles(b *testing.B) {
 		for _, s := range styles {
 			painter.CachedFontFace(s, nil, nil)
 		}
+	}
+}
+
+// BenchmarkCachedFontFace_ClearFontFaces measures rebuilding faces for all
+// styles when parsedFonts is already warm (as on theme switches and test apps).
+func BenchmarkCachedFontFace_ClearFontFaces(b *testing.B) {
+	styles := []fyne.TextStyle{{}, {Bold: true}, {Italic: true}, {Bold: true, Italic: true}, {Monospace: true}}
+	for _, s := range styles {
+		painter.CachedFontFace(s, nil, nil)
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		painter.ClearFontFaces()
+		for _, s := range styles {
+			painter.CachedFontFace(s, nil, nil)
+		}
+	}
+}
+
+type colorOnlyOverrideTheme struct{ fyne.Theme }
+
+func (colorOnlyOverrideTheme) Color(fyne.ThemeColorName, fyne.ThemeVariant) color.Color {
+	return color.Black
+}
+
+// BenchmarkCachedFontFace_ThemeOverrideSameFont measures resolving a font face
+// inside a fresh ThemeOverride scope that only overrides colors/sizes.
+func BenchmarkCachedFontFace_ThemeOverrideSameFont(b *testing.B) {
+	painter.CachedFontFace(fyne.TextStyle{}, nil, nil)
+	th := colorOnlyOverrideTheme{theme.Current()}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		text := canvas.NewText("hello", nil)
+		scope := cache.OverrideTheme(text, th)
+		painter.CachedFontFace(fyne.TextStyle{}, nil, text)
+		painter.ReleaseFontScope(scope)
 	}
 }

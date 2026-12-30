@@ -31,7 +31,7 @@ func TestThemeOverride_AddChild(t *testing.T) {
 
 func TestThemeOverride_DestroyReleasesFaces(t *testing.T) {
 	text := canvas.NewText("Test", nil)
-	o := NewThemeOverride(text, test.Theme())
+	o := NewThemeOverride(text, monospaceTheme{test.Theme()})
 	cache.Renderer(o)
 	face := painter.CachedFontFace(fyne.TextStyle{}, nil, text)
 
@@ -134,7 +134,7 @@ func TestThemeOverride_RefreshingWithTheSameThemeKeepsItsScope(t *testing.T) {
 		assert.Same(t, face, painter.CachedFontFace(fyne.TextStyle{}, nil, text))
 	}
 
-	o.Theme = test.NewTheme()
+	o.Theme = monospaceTheme{test.NewTheme()}
 	o.Refresh()
 	assert.NotEqual(t, scope, o.scope)
 	assert.Equal(t, o.scope, cache.WidgetScopeID(text))
