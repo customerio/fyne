@@ -2252,7 +2252,9 @@ func TestWindow_Close_ReleasesTextTextures(t *testing.T) {
 	w := createWindow("test")
 	ent := cache.FontCacheEntry{Canvas: w.canvas}
 	freed := false
-	cache.SetTextTexture(ent, cache.NoTexture, w.canvas, func() { freed = true })
+	runOnMain(func() { // the main loop reads the texture cache on any frame
+		cache.SetTextTexture(ent, cache.NoTexture, w.canvas, func() { freed = true })
+	})
 
 	w.Close()
 

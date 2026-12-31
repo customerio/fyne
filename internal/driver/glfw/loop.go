@@ -69,7 +69,7 @@ func decideRepaint(visible, ready bool, checkDirtyAndClear func() bool) bool {
 }
 
 func (d *gLDriver) drawSingleFrame() {
-	refreshed := false
+	refreshed, unpainted := false, false
 	for _, win := range d.AllWindows() {
 		w, _ := win.(*window)
 		if w.closing {
@@ -83,23 +83,50 @@ func (d *gLDriver) drawSingleFrame() {
 				}
 			})
 			w.updateAccessibility()
-		} else {
-			w.markCacheAlive()
+		} else if w.cacheWalkDue() {
+			if w.visible && w.frame.ready() {
+				w.markCacheAlive()
+				continue
+			}
+			// The window has not painted for a while and cannot now: it is
+			// hidden, or its compositor is not showing it. No repaint will
+			// free what its content has replaced, so do that here.
+			w.RunWithContext(func() {
+				w.canvas.FreeDirtyTextures()
+			})
+			unpainted = true
 		}
+	}
+	if unpainted {
+		cache.CleanUnpainted(d.markCachesAlive)
 	}
 	cache.Clean(refreshed)
 }
 
-func (w *window) markCacheAlive() {
+// cacheWalkDue reports whether the window was last walked long enough ago that
+// what it shows would soon expire from the caches.
+func (w *window) cacheWalkDue() bool {
 	threshold := time.Now().Add(10*time.Second - cache.ValidDuration)
-	if w.lastWalkedTime.Before(threshold) {
-		w.canvas.WalkTrees(nil, func(node *common.RenderCacheNode, _ fyne.Position) {
-			_ = cache.GetCanvasForObject(node.Obj())
-			if wid, ok := node.Obj().(fyne.Widget); ok {
-				_, _ = cache.CachedRenderer(wid)
-			}
-		})
-		w.lastWalkedTime = time.Now()
+	return w.lastWalkedTime.Before(threshold)
+}
+
+func (w *window) markCacheAlive() {
+	w.canvas.WalkTrees(nil, func(node *common.RenderCacheNode, _ fyne.Position) {
+		_ = cache.GetCanvasForObject(node.Obj())
+		if wid, ok := node.Obj().(fyne.Widget); ok {
+			_, _ = cache.CachedRenderer(wid)
+		}
+	})
+	w.lastWalkedTime = time.Now()
+}
+
+// markCachesAlive marks what every open window shows, whether or not its own
+// walk is due.
+func (d *gLDriver) markCachesAlive() {
+	for _, win := range d.AllWindows() {
+		if w, _ := win.(*window); !w.closing {
+			w.markCacheAlive()
+		}
 	}
 }
 

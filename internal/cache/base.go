@@ -73,6 +73,20 @@ func Clean(canvasRefreshed bool) {
 	lastClean = refreshNow()
 }
 
+// CleanUnpainted drops the expired renderers and canvases when no repaint is
+// coming to do it through Clean, as for a hidden window. markShown must mark
+// everything any window shows as alive.
+//
+// Marking and dropping share one clock sample. Expiry is wall time, which jumps
+// when the computer wakes, so what was marked before a sleep looks expired after
+// it, and dropping that would take the renderers of objects still shown.
+func CleanUnpainted(markShown func()) {
+	now := refreshNow()
+	markShown()
+	destroyExpiredRenderers(now)
+	destroyExpiredCanvases(now)
+}
+
 // CleanCanvas performs a complete remove of all the objects that belong to the specified
 // canvas. Usually used to free all objects from a closing windows.
 func CleanCanvas(canvas fyne.Canvas) {

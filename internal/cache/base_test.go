@@ -175,6 +175,39 @@ func TestCleanCanvas(t *testing.T) {
 	assert.Equal(t, 42, destroyedRenderersCnt)
 }
 
+func TestCleanUnpainted(t *testing.T) {
+	testClearAll()
+	defer testClearAll()
+	tm := &timeMock{}
+	tm.setTime(10, 0)
+
+	var destroyed []string
+	add := func(name string) *dummyWidget {
+		w := &dummyWidget{onDestroy: func() { destroyed = append(destroyed, name) }}
+		Renderer(w)
+		SetCanvasForObject(w, &dummyCanvas{}, nil)
+		return w
+	}
+	shown := add("shown")
+	add("replaced")
+	markShown := func() {
+		CachedRenderer(shown)
+		GetCanvasForObject(shown)
+	}
+
+	CleanUnpainted(markShown)
+	assert.Empty(t, destroyed, "nothing has expired yet")
+
+	// The computer slept: the clock jumps with no frame between, so the
+	// sample the last frame took is hours old.
+	tm.now = tm.now.Add(8 * time.Hour)
+	CleanUnpainted(markShown)
+	assert.Equal(t, []string{"replaced"}, destroyed)
+	assert.Equal(t, 1, renderers.Len())
+	assert.Equal(t, 1, canvases.Len())
+	assert.True(t, IsRendered(shown))
+}
+
 func Test_expiringCache(t *testing.T) {
 	tm := &timeMock{}
 	tm.setTime(10, 10)
